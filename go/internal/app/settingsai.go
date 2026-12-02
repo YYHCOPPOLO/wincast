@@ -4,36 +4,41 @@ import (
 	domainai "github.com/YYHCOPPOLO/wincast/go/internal/domain/ai"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/editors"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo/ui"
 )
 
 func (c *controller) aiSettingsPage(ctx *ui.Context, tokens theme.Tokens, zh bool) {
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, "AI").FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
-		components.FormRow(ctx, tokens, c.text("AI", "AI"), func() {
+	// Card 1: Basics & Default Model.
+	components.SettingsCard(ctx, tokens, c.text("基础与默认模型", "Basics & Default Model"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("启用 AI 功能", "Enable AI"),
+			Subtitle: c.text("默认关闭；开启后可使用 Quick AI 对话、历史与快捷操作", "Off by default; enables Quick AI chat, history, and Quick Actions"),
+			Icon:     icons.Glyph("sparkles"),
+			IconTint: tokens.Brand,
+		}, func() {
 			enabled := c.aiEnabled
-			ui.Switch(ctx, &enabled).Label(c.text("启用 AI 对话与快捷操作", "Enable AI chat and Quick Actions"))
+			ui.Switch(ctx, &enabled).Label(c.text("启用 AI", "Enable AI"))
 			if enabled != c.aiEnabled {
 				c.setAIEnabled(enabled)
 			}
 		})
 		if c.aiConfigError != "" {
-			ui.Text(ctx, c.aiConfigError).FontSize(theme.TrailingFont).
-				TextColor(tokens.Destructive).SingleLine()
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceSM, 16).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+				ui.Icon(ctx, icons.Glyph("alert-triangle")).Size(14, 14).TextColor(tokens.Destructive)
+				ui.Text(ctx, c.aiConfigError).FontSize(theme.TrailingFont).TextColor(tokens.Destructive).Grow(1)
+			})
 		}
-		if !c.aiEnabled {
-			ui.Text(ctx, c.text("默认关闭；打开后才会连接 AI 服务并保存对话历史。",
-				"Off by default. Enabling starts provider requests and chat history.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-			return
-		}
-		components.FormRow(ctx, tokens, c.text("默认模型", "Default model"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("默认模型", "Default model"),
+			Subtitle: c.text("新建对话与 Quick AI 默认调用的模型", "Model used for new chats and Quick AI"),
+			Disabled: !c.aiEnabled,
+		}, func() {
 			ui.MenuButton(ctx, c.aiModelLabel(), func(m *ui.Menu) {
 				choices := c.aiModelChoices()
 				if len(choices) == 0 {
-					m.Item(c.text("在设置中添加连接…", "Add a connection in Settings…")).Disabled(true)
+					m.Item(c.text("请先在下方添加 API 连接…", "Add an API connection below…")).Disabled(true)
 					return
 				}
 				for _, choice := range choices {
@@ -43,135 +48,219 @@ func (c *controller) aiSettingsPage(ctx *ui.Context, tokens theme.Tokens, zh boo
 						c.setAIDefaultModel(&selection)
 					}
 				}
-			}).AlignSelf(ui.Start)
+			})
 		})
-		components.FormRow(ctx, tokens, c.text("联网搜索", "Web search"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("联网搜索", "Web search"),
+			Subtitle: c.text("使用 OpenRouter 连接时自动附带 web 搜索插件", "Enable the OpenRouter web search plugin when available"),
+			Disabled: !c.aiEnabled,
+		}, func() {
 			enabled := c.aiWebSearch
-			ui.Switch(ctx, &enabled).Label(c.text("OpenRouter 使用 web 插件", "Use the web plugin on OpenRouter"))
+			ui.Switch(ctx, &enabled).Label(c.text("联网搜索", "Web search"))
 			if enabled != c.aiWebSearch {
 				c.setAIWebSearch(enabled)
 			}
 		})
-		components.FormRow(ctx, tokens, c.text("系统提示", "System prompt"), func() {
-			enabled := c.aiSystemPromptEnabled
-			ui.Switch(ctx, &enabled).Label(c.text("发送内置 Wincast 提示", "Send the built-in Wincast prompt"))
-			if enabled != c.aiSystemPromptEnabled {
-				c.setAISystemPromptEnabled(enabled)
-			}
-		})
-		components.FormRow(ctx, tokens, c.text("提示文本", "Prompt text"), func() {
-			ui.Row(ctx).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(ctx, &c.aiSystemPromptDraft).Grow(1).
-					Label(c.text("附加到内置提示之后", "Appended after the built-in prompt"))
-				if ui.Button(ctx, c.text("应用", "Apply")).Clicked() {
-					c.applyAISystemPrompt(c.aiSystemPromptDraft)
-				}
-			})
-		})
-		components.FormRow(ctx, tokens, c.text("历史保留", "History retention"), func() {
-			ui.MenuButton(ctx, c.aiRetentionLabel(), func(m *ui.Menu) {
-				for _, days := range aiRetentionPresets {
-					if m.Item(c.aiRetentionChoiceLabel(days)).Checked(c.aiRetention == days).Chosen() {
-						c.setAIRetention(days)
-					}
-				}
-			}).AlignSelf(ui.Start)
-		})
-		components.FormRow(ctx, tokens, c.text("打开方式", "Opening"), func() {
-			ui.MenuButton(ctx, c.aiOpensToLabel(), func(m *ui.Menu) {
-				for _, value := range []int64{0, 1} {
-					if m.Item(c.aiOpensToChoiceLabel(value)).Checked(c.aiOpensTo == value).Chosen() {
-						c.setAIOpensTo(value)
-					}
-				}
-			}).AlignSelf(ui.Start)
-		})
-		for index, connection := range c.aiConnections {
-			index, connection := index, connection
-			components.FormRow(ctx, tokens, connection.Title(), func() {
-				ui.Row(ctx).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Column(ctx).Grow(1).Gap(1).Children(func() {
-						ui.Text(ctx, connection.BaseURL).FontSize(theme.TrailingFont).
-							TextColor(tokens.TextSecondary).SingleLine()
-						keyState := c.text("未设置密钥", "No key")
-						if c.aiConnectionKeySaved(index) {
-							keyState = c.text("密钥已保存在本机", "Key saved on this PC")
-						}
-						ui.Text(ctx, c.aiConnectionModel(connection)+" · "+keyState).
-							FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).SingleLine()
-					})
-					if ui.Button(ctx, c.text("编辑", "Edit")).Clicked() {
-						c.editAIConnection(index)
-					}
-					if ui.Button(ctx, c.text("移除", "Remove")).Clicked() {
-						c.removeAIConnection(index)
-					}
-				})
+	})
+
+	if !c.aiEnabled {
+		return
+	}
+
+	// Card 2: API Connections management.
+	components.SettingsCard(ctx, tokens, c.text("API 连接管理", "API Connections"), func() {
+		if len(c.aiConnections) == 0 && c.aiConnEditing < 0 {
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceXL, 16).Children(func() {
+				ui.Text(ctx, c.text("尚未配置 API 连接。支持 OpenAI、Anthropic、Google Gemini、OpenRouter 及任意 OpenAI 兼容服务。",
+					"No API connections configured yet. Supports OpenAI, Anthropic, Gemini, OpenRouter, and compatible endpoints.")).
+					FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
 			})
 		}
-		if c.aiConnEditing >= 0 {
-			components.FormRow(ctx, tokens, c.text("服务商", "Provider"), func() {
+		for index, connection := range c.aiConnections {
+			idx, conn := index, connection
+			hasKey := c.aiConnectionKeySaved(idx)
+			dotColor := tokens.Amber
+			keyState := c.text("未配置密钥", "No API key")
+			if hasKey {
+				dotColor = tokens.Success
+				keyState = c.text("密钥已保存", "Key saved")
+			}
+			row := ui.Row(ctx).FillWidth().Padding(theme.SpaceXL, 16).Gap(theme.SpaceLG).AlignItems(ui.Center)
+			bg := ui.Transparent
+			if row.Hovered() {
+				bg = tokens.RowHover
+			}
+			row.Background(row.AnimateColor("ai-conn", bg, theme.HoverAnim())).Children(func() {
+				ui.Box(ctx).Size(theme.ColorDot, theme.ColorDot).Radius(theme.ColorDot / 2).Background(dotColor)
+				ui.Column(ctx).Grow(1).Gap(2).Children(func() {
+					ui.Row(ctx).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+						ui.Text(ctx, conn.Title()).FontSize(theme.RowFont).FontWeight(600).TextColor(tokens.Text).SingleLine()
+						ui.Row(ctx).Padding(1, theme.SpaceSM).Radius(theme.KeyCapRadius).Background(tokens.ControlSurface).Children(func() {
+							ui.Text(ctx, c.aiConnectionModel(conn)).Font(theme.MonospaceFont).FontSize(theme.KeyCapFont).
+								TextColor(tokens.TextSecondary).SingleLine()
+						})
+					})
+					ui.Text(ctx, conn.BaseURL+" · "+keyState).FontSize(theme.CaptionFont).
+						TextColor(tokens.TextTertiary).SingleLine()
+				})
+				editTip := c.text("编辑连接", "Edit connection")
+				if components.BarButton(ctx, tokens, components.BarButtonOptions{
+					Chrome:  components.BarButtonRounded,
+					Compact: true,
+					Tooltip: editTip,
+					Label:   editTip,
+				}, func() {
+					ui.Icon(ctx, icons.Glyph("edit")).Size(13, 13).TextColor(tokens.TextSecondary)
+				}).Clicked() {
+					c.editAIConnection(idx)
+				}
+				delTip := c.text("移除连接", "Remove connection")
+				if components.BarButton(ctx, tokens, components.BarButtonOptions{
+					Chrome:  components.BarButtonRounded,
+					Compact: true,
+					Tooltip: delTip,
+					Label:   delTip,
+				}, func() {
+					ui.Icon(ctx, icons.Glyph("trash")).Size(13, 13).TextColor(tokens.Destructive)
+				}).Clicked() {
+					c.removeAIConnection(idx)
+				}
+			})
+		}
+
+		if c.aiConnEditing < 0 {
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceLG).AlignItems(ui.Center).Children(func() {
+				if ui.PrimaryButton(ctx, c.text("添加 API 连接…", "Add API Connection…")).Clicked() {
+					c.startNewAIConnection()
+				}
+				ui.Text(ctx, c.text("API 密钥通过 Windows DPAPI 加密存储在本地，永不进入备份", "Keys are encrypted locally via Windows DPAPI and excluded from backups")).
+					FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary).Grow(1)
+			})
+		}
+	})
+
+	// Dedicated form card when creating or editing a connection.
+	if c.aiConnEditing >= 0 {
+		title := c.text("新建 API 连接", "New API Connection")
+		if c.aiConnEditing < len(c.aiConnections) {
+			title = c.text("编辑 API 连接", "Edit API Connection")
+		}
+		components.SettingsCard(ctx, tokens, title, func() {
+			components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+				Title:    c.text("服务商", "Provider"),
+				Subtitle: c.text("选择兼容的 API 协议类型", "Select the provider API protocol"),
+			}, func() {
 				ui.MenuButton(ctx, c.aiConnDraftProvider.Title(), func(m *ui.Menu) {
 					for _, provider := range domainai.Providers {
 						if m.Item(provider.Title()).Checked(c.aiConnDraftProvider == provider).Chosen() {
 							c.setAIConnectionProvider(provider)
 						}
 					}
-				}).AlignSelf(ui.Start)
+				})
 			})
-			components.FormRow(ctx, tokens, c.text("服务地址", "Base URL"), func() {
-				ui.TextInput(ctx, &c.aiConnDraftURL).Grow(1).
-					Label(c.text("HTTPS；本机回环可用 HTTP", "HTTPS; loopback may use HTTP"))
+			components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+				Title:    c.text("服务地址 (Base URL)", "Base URL"),
+				Subtitle: c.text("需使用 HTTPS（本机 localhost 允许 HTTP）", "HTTPS required; localhost loopback may use HTTP"),
+			}, func() {
+				ui.TextInput(ctx, &c.aiConnDraftURL).Width(280).Label(c.text("服务地址", "Base URL"))
 			})
-			components.FormRow(ctx, tokens, c.text("模型", "Model"), func() {
-				ui.TextInput(ctx, &c.aiConnDraftModel).Grow(1).
-					Label(c.text("例如 gpt-4.1-mini", "For example gpt-4.1-mini"))
+			components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+				Title:    c.text("模型标识", "Model ID"),
+				Subtitle: c.text("例如 gpt-4.1-mini、claude-sonnet-4-5", "For example gpt-4.1-mini or claude-sonnet-4-5"),
+			}, func() {
+				ui.TextInput(ctx, &c.aiConnDraftModel).Width(280).Label(c.text("模型", "Model"))
 			})
-			components.FormRow(ctx, tokens, c.text("API 密钥", "API key"), func() {
-				ui.TextInput(ctx, &c.aiConnDraftKey).Grow(1).Password().
-					Label(c.text("留空以保留已保存的密钥", "Leave empty to keep the saved key"))
+			components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+				Title:    c.text("API 密钥", "API Key"),
+				Subtitle: c.text("编辑时留空将保留已保存的密钥", "Leave empty while editing to keep the saved key"),
+			}, func() {
+				ui.TextInput(ctx, &c.aiConnDraftKey).Width(280).Password().Label(c.text("API 密钥", "API key"))
 			})
 			if c.aiConnDraftErr != "" {
-				ui.Text(ctx, c.aiConnDraftErr).FontSize(theme.TrailingFont).
-					TextColor(tokens.Destructive).SingleLine()
+				ui.Row(ctx).FillWidth().Padding(theme.SpaceSM, 16).Children(func() {
+					ui.Text(ctx, c.aiConnDraftErr).FontSize(theme.TrailingFont).TextColor(tokens.Destructive)
+				})
 			}
-			ui.Row(ctx).Gap(8).Children(func() {
-				if ui.Button(ctx, c.text("保存连接", "Save connection")).Clicked() {
-					c.saveAIConnection()
-				}
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceMD).Justify(ui.End).Children(func() {
 				if ui.Button(ctx, c.text("取消", "Cancel")).Clicked() {
 					c.cancelAIConnectionEdit()
 				}
+				if ui.PrimaryButton(ctx, c.text("保存连接", "Save Connection")).Clicked() {
+					c.saveAIConnection()
+				}
 			})
-		} else {
-			if ui.Button(ctx, c.text("添加连接…", "Add connection…")).AlignSelf(ui.Start).Clicked() {
-				c.startNewAIConnection()
+		})
+	}
+
+	// Card 3: Prompt & Chat Behavior.
+	components.SettingsCard(ctx, tokens, c.text("提示词与行为", "Prompt & Behavior"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("内置系统提示", "Built-in system prompt"),
+			Subtitle: c.text("发送简洁的 Wincast 默认系统提示以优化回答格式", "Include the concise built-in Wincast system prompt"),
+		}, func() {
+			enabled := c.aiSystemPromptEnabled
+			ui.Switch(ctx, &enabled).Label(c.text("系统提示", "System prompt"))
+			if enabled != c.aiSystemPromptEnabled {
+				c.setAISystemPromptEnabled(enabled)
 			}
-		}
-		components.FormRow(ctx, tokens, "ChatGPT", func() {
-			ui.Text(ctx, c.text("订阅版暂不可用；请使用 API 连接。",
-				"ChatGPT subscription is not available yet. Use an API connection.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+		})
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("自定义附加提示", "Custom prompt"),
+			Subtitle: c.text("附加在系统提示之后，用于设定回答风格或语言", "Appended to the system prompt for tone or preferences"),
+		}, func() {
+			ui.TextInput(ctx, &c.aiSystemPromptDraft).Width(220).Label(c.text("提示文本", "Prompt text"))
+			if ui.Button(ctx, c.text("应用", "Apply")).Clicked() {
+				c.applyAISystemPrompt(c.aiSystemPromptDraft)
+			}
+		})
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("打开时进入", "When opening AI"),
+			Subtitle: c.text("选择重新呼出 AI 时继续上次对话或开启新对话", "Resume the recent chat or start fresh"),
+		}, func() {
+			ui.MenuButton(ctx, c.aiOpensToLabel(), func(m *ui.Menu) {
+				for _, value := range []int64{0, 1} {
+					if m.Item(c.aiOpensToChoiceLabel(value)).Checked(c.aiOpensTo == value).Chosen() {
+						c.setAIOpensTo(value)
+					}
+				}
+			})
+		})
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("对话历史保留", "History retention"),
+			Subtitle: c.text("自动清理超过选定天数的本地对话记录", "Automatically expire saved local conversations"),
+		}, func() {
+			ui.MenuButton(ctx, c.aiRetentionLabel(), func(m *ui.Menu) {
+				for _, days := range aiRetentionPresets {
+					if m.Item(c.aiRetentionChoiceLabel(days)).Checked(c.aiRetention == days).Chosen() {
+						c.setAIRetention(days)
+					}
+				}
+			})
 		})
 	})
+
 	c.builtinCommandsCard(ctx, tokens, "command:ai-chat")
 }
 
 func (c *controller) quickActionsSettingsPage(ctx *ui.Context, tokens theme.Tokens, zh bool) {
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, c.text("快捷操作", "Quick Actions")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
-		components.FormRow(ctx, tokens, c.text("启用", "Enable"), func() {
+	components.SettingsCard(ctx, tokens, c.text("快捷操作设置", "Quick Actions"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("启用 AI 快捷操作", "Enable Quick Actions"),
+			Subtitle: c.text("针对其他应用中选中的文本一键执行润色、翻译、改写或摘要", "Run AI grammar, rewrite, translate, and summarize on selected text"),
+			Icon:     icons.Glyph("wand"),
+			IconTint: tokens.Brand,
+		}, func() {
 			enabled := c.quickActionsEnabled
-			ui.Switch(ctx, &enabled).Label(c.text("对选中文本运行 AI 操作", "Run AI actions on selected text"))
+			ui.Switch(ctx, &enabled).Label(c.text("启用", "Enable"))
 			if enabled != c.quickActionsEnabled {
 				c.setQuickActionsEnabled(enabled)
 			}
 		})
-		if !c.quickActionsEnabled {
-			return
-		}
-		components.FormRow(ctx, tokens, c.text("翻译语言", "Translate to"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("目标翻译语言", "Translate to"),
+			Subtitle: c.text("执行“翻译选中文本”时的默认输出语言", "Default output language for the Translate Quick Action"),
+			Disabled: !c.quickActionsEnabled,
+		}, func() {
 			ui.MenuButton(ctx, c.quickActionLanguageLabel(), func(m *ui.Menu) {
 				for _, language := range quickActionLanguages {
 					if m.Item(c.quickActionLanguageChoiceLabel(language)).
@@ -179,9 +268,13 @@ func (c *controller) quickActionsSettingsPage(ctx *ui.Context, tokens theme.Toke
 						c.setQuickActionLanguage(language)
 					}
 				}
-			}).AlignSelf(ui.Start)
+			})
 		})
-		components.FormRow(ctx, tokens, c.text("模型", "Model"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("专用模型", "Model"),
+			Subtitle: c.text("可单独指定更轻快的模型，默认跟随 AI 主模型", "Optional dedicated model override; defaults to AI default model"),
+			Disabled: !c.quickActionsEnabled,
+		}, func() {
 			ui.MenuButton(ctx, c.quickActionModelLabel(), func(m *ui.Menu) {
 				if m.Item(c.text("使用默认模型", "Use default model")).
 					Checked(c.quickActionModel == nil).Chosen() {
@@ -195,7 +288,7 @@ func (c *controller) quickActionsSettingsPage(ctx *ui.Context, tokens theme.Toke
 						c.setQuickActionModel(&selection)
 					}
 				}
-			}).AlignSelf(ui.Start)
+			})
 		})
 	})
 }
@@ -204,7 +297,7 @@ func (c *controller) renderWorkflowForm(ctx *ui.Context, tokens theme.Tokens) {
 	if c.formModel == nil || !c.formModel.Open {
 		return
 	}
-	editors.Render(ctx, tokens, c.formModel, editors.Callbacks{
+	editors.Render(ctx, tokens, c.formModel, c.language == "zh", editors.Callbacks{
 		Save:   c.saveWorkflowForm,
 		Cancel: c.cancelWorkflowForm,
 		Delete: c.deleteWorkflowForm,

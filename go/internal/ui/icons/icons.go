@@ -60,3 +60,9 @@ func ForEntry(entry domain.Application) *ui.SVG {
 	}
 	return images[fallback]
 }
+
+// ByName returns a bundled full-color artwork SVG by asset filename stem
+// (without ".svg"), or nil if no matching asset exists.
+func ByName(name string) *ui.SVG {
+	return artwork()[name]
+}

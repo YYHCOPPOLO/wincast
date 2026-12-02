@@ -4,10 +4,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strconv"
 
+	"github.com/YYHCOPPOLO/wincast/go/internal/brand"
 	"github.com/YYHCOPPOLO/wincast/go/internal/features/settings"
 	"github.com/YYHCOPPOLO/wincast/go/internal/storage"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -43,11 +45,12 @@ func (c *controller) showOnboarding() {
 	c.onboardingStep = 0
 	c.onboarding = c.newMaterialWindow(mygo.WindowOptions{
 		Title: c.text("欢迎使用 Wincast", "Welcome to Wincast"),
-		Width: 520, Height: 400, Hidden: true, DisableResize: true,
+		Width: 540, Height: 440, Hidden: true, DisableResize: true,
 		BackgroundColor: "light-dark(#f4f4f6, #1a1a1e)",
 		Content:         ui.View(c.onboardingView),
 	})
 	c.onboarding.OnClosed(func() {
+		c.cancelCommandShortcutRecording()
 		c.finishOnboarding()
 		c.onboarding = nil
 	})
@@ -60,56 +63,132 @@ func (c *controller) onboardingView(ctx *ui.Context) {
 	ctx.SetTheme(tokens.Theme())
 	defer ctx.Root().Background(tokens.PageBackground(ctx.Vibrancy()))
 	zh := c.language == "zh"
-	ui.Column(ctx).Fill().Padding(36).Gap(14).Justify(ui.Center).Children(func() {
-		ui.Text(ctx, onboardingTitle(c.onboardingStep, zh)).FontSize(24).Bold().Role(ui.RoleHeading)
-		ui.Text(ctx, onboardingSubtitle(c.onboardingStep, zh)).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary)
-		switch c.onboardingStep {
-		case 0:
-			ui.TextInput(ctx, &c.hotkeyDraft).Label(c.text("全局快捷键", "Global shortcut")).
-				Placeholder(defaultShortcut).Grow(1)
-			ui.Text(ctx, c.text("例如 Alt+Space；点击“应用”立即生效。", "For example Alt+Space; Apply takes effect immediately.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-			if ui.Button(ctx, c.text("应用快捷键", "Apply shortcut")).Clicked() {
-				c.setHotkey(c.hotkeyDraft)
-			}
-		case 1:
-			ui.Text(ctx, c.text("Wincast 使用 UI Automation 把内容粘贴回前台应用。Windows 不会在启动时弹出权限提示。",
-				"Wincast uses UI Automation to paste back into the frontmost app. Windows does not prompt at launch.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-			if ui.Button(ctx, c.text("打开权限设置", "Open permission settings")).Clicked() {
-				c.openPermissionSettings("ms-settings:privacy-general")
-			}
-		case 2:
-			ui.Text(ctx, c.text("可在设置 → 备份 → 从 Raycast 导入中带上设置与片段；密钥与自动能力不会随导入开启。",
-				"Settings → Backup → Import from Raycast can carry settings and snippets; keys and capability grants are never enabled by an import.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-			if ui.Button(ctx, c.text("打开备份设置", "Open backup settings")).Clicked() {
-				c.settingsTab = settings.Backup
-				if c.onboarding != nil {
-					c.onboarding.Hide()
-				}
-				c.openSettings()
-			}
-		}
-		ui.Row(ctx).Grow(1).Justify(ui.End).AlignItems(ui.End).Children(func() {
-			label := c.text("继续", "Continue")
-			if c.onboardingStep == 3 {
-				label = c.text("开始使用", "Get Started")
-			}
-			if ui.PrimaryButton(ctx, label).Clicked() {
-				if c.onboardingStep >= 3 {
-					c.finishOnboarding()
-					if c.onboarding != nil {
-						c.onboarding.Hide()
-					}
-					return
-				}
-				c.onboardingStep++
-			}
+	const onboardHotkeyID = "onboarding-launcher"
+
+	ui.Column(ctx).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+		p.FillGradient(
+			ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 150},
+			ui.LinearGradient{Angle: 180, From: tokens.Sheen, To: tokens.Sheen.Alpha(0)},
+			0,
+		)
+	}).Padding(28, 34).Gap(18).Children(func() {
+		// Brand header.
+		ui.Column(ctx).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceMD).Children(func() {
+			ui.Image(ctx, brand.IconBitmap()).Size(52, 52).Radius(14).Role(ui.RoleNone)
+			ui.Text(ctx, onboardingTitle(c.onboardingStep, zh)).FontSize(22).FontWeight(700).
+				TextColor(tokens.Text).TextAlign(ui.Center).Role(ui.RoleHeading)
+			ui.Text(ctx, onboardingSubtitle(c.onboardingStep, zh)).FontSize(theme.TrailingFont).
+				TextColor(tokens.TextSecondary).TextAlign(ui.Center)
 		})
-		ui.Text(ctx, c.text("第 "+strconv.Itoa(c.onboardingStep+1)+" / 4 步", "Step "+strconv.Itoa(c.onboardingStep+1)+" of 4")).
-			FontSize(theme.KeyCapFont).TextColor(tokens.TextTertiary)
+
+		// Step content card.
+		ui.Column(ctx).FillWidth().Grow(1).Justify(ui.Center).Children(func() {
+			components.SettingsCard(ctx, tokens, "", func() {
+				switch c.onboardingStep {
+				case 0:
+					components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+						Title:    c.text("全局呼出热键", "Global Hotkey"),
+						Subtitle: c.text("点击右侧按钮并按下你习惯的组合键（如 Alt+Space）", "Click to record your preferred shortcut (e.g. Alt+Space)"),
+						Icon:     icons.Glyph("keyboard"),
+					}, func() {
+						components.ShortcutRecorder(ctx, tokens, components.ShortcutRecorderOptions{
+							Key:           onboardHotkeyID,
+							Value:         c.hotkey,
+							Recording:     c.commandShortcutRecording == onboardHotkeyID,
+							Placeholder:   c.text("点击录制", "Record"),
+							RecordingHint: c.text("按下组合键…", "Type chord…"),
+							OnStart:       func() { c.beginCommandShortcutRecording(onboardHotkeyID) },
+							OnCancel:      func() { c.cancelCommandShortcutRecording() },
+							OnCapture: func(accel string) {
+								c.setHotkey(accel)
+								c.hotkeyDraft = c.hotkey
+								c.endCommandShortcutRecording()
+							},
+						})
+					})
+				case 1:
+					components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+						Title:    c.text("UI Automation 粘贴恢复", "UI Automation Pasting"),
+						Subtitle: c.text("用于将剪贴板条目、Emoji 和片段直接粘回上一个活动窗口", "Restores focus and pastes clips, emoji, and snippets into your active app"),
+						Icon:     icons.Glyph("shield"),
+					}, func() {
+						if ui.Button(ctx, c.text("权限设置", "Permissions")).Clicked() {
+							c.openPermissionSettings("ms-settings:privacy-general")
+						}
+					})
+				case 2:
+					components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+						Title:    c.text("从 Raycast 导入数据", "Import from Raycast"),
+						Subtitle: c.text("可导入设置与片段；API 密钥与自动能力默认保持关闭", "Import settings and snippets; API keys and capability grants stay opt-in"),
+						Icon:     icons.Glyph("archive"),
+					}, func() {
+						if ui.Button(ctx, c.text("前往备份页", "Open Backup")).Clicked() {
+							c.settingsTab = settings.Backup
+							if c.onboarding != nil {
+								c.onboarding.Hide()
+							}
+							c.openSettings()
+						}
+					})
+				default:
+					ui.Row(ctx).FillWidth().Padding(theme.SpaceXL, 18).Gap(theme.SpaceLG).AlignItems(ui.Center).Children(func() {
+						components.SettingsTabIcon(ctx, icons.Glyph("check-circle"), tokens.Success, 34)
+						ui.Column(ctx).Grow(1).Gap(2).Children(func() {
+							ui.Text(ctx, c.text("准备就绪", "Ready to launch")).FontSize(theme.RowFont).FontWeight(600).TextColor(tokens.Text)
+							ui.Row(ctx).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+								ui.Text(ctx, c.text("随时按下", "Press")).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary)
+								components.KeyCapShortcut(ctx, tokens, c.hotkey, components.KeyCapFilled, components.KeyCapCompact)
+								ui.Text(ctx, c.text("呼出命令面板", "anytime to open Wincast")).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary)
+							})
+						})
+					})
+				}
+			})
+		})
+
+		// Navigation footer: Back button, progress dots, Continue / Get Started button.
+		ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceMD).Children(func() {
+			ui.Row(ctx).Width(100).AlignItems(ui.Center).Children(func() {
+				if c.onboardingStep > 0 {
+					if ui.Button(ctx, c.text("上一步", "Back")).Clicked() {
+						c.cancelCommandShortcutRecording()
+						c.onboardingStep--
+					}
+				}
+			})
+
+			ui.Row(ctx).Grow(1).Justify(ui.Center).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+				for i := range 4 {
+					w := float32(7)
+					col := tokens.ControlSurface
+					if i == c.onboardingStep {
+						w = 20
+						col = tokens.Accent
+					} else if i < c.onboardingStep {
+						col = tokens.Accent.Alpha(0.45)
+					}
+					ui.Box(ctx).Width(w).Height(7).Radius(3.5).Background(col)
+				}
+			})
+
+			ui.Row(ctx).Width(100).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+				label := c.text("继续", "Continue")
+				if c.onboardingStep == 3 {
+					label = c.text("开始使用", "Get Started")
+				}
+				if ui.PrimaryButton(ctx, label).Clicked() {
+					c.cancelCommandShortcutRecording()
+					if c.onboardingStep >= 3 {
+						c.finishOnboarding()
+						if c.onboarding != nil {
+							c.onboarding.Hide()
+						}
+						return
+					}
+					c.onboardingStep++
+				}
+			})
+		})
 	})
 }
 
@@ -125,9 +204,9 @@ func onboardingTitle(step int, zh bool) string {
 		case 0:
 			return "欢迎使用 Wincast"
 		case 1:
-			return "允许粘贴"
+			return "允许粘贴回前台应用"
 		case 2:
-			return "从 Raycast 导入"
+			return "迁移既有配置"
 		default:
 			return "一切就绪"
 		}
@@ -140,7 +219,7 @@ func onboardingTitle(step int, zh bool) string {
 	case 2:
 		return "Import from Raycast"
 	default:
-		return "You're all set"
+		return "You're All Set"
 	}
 }
 
@@ -148,23 +227,23 @@ func onboardingSubtitle(step int, zh bool) string {
 	if zh {
 		switch step {
 		case 0:
-			return "设置快捷键，从任意位置呼出启动器。"
+			return "设置一个趁手的全局快捷键，随时呼出命令面板。"
 		case 1:
-			return "允许 Wincast 把内容粘贴回你刚才使用的应用。"
+			return "允许 Wincast 将内容无缝粘回你正在使用的窗口。"
 		case 2:
-			return "带上你的快捷键、收藏和剪贴板历史。"
+			return "可将 Raycast 设置与片段快速带入 Wincast。"
 		default:
-			return "Wincast 已就绪。随时按快捷键开始。"
+			return "现在可以按下快捷键体验全新的桌面效率工作流。"
 		}
 	}
 	switch step {
 	case 0:
-		return "Set a shortcut to summon the launcher from anywhere."
+		return "Choose a global shortcut to summon the launcher from anywhere."
 	case 1:
-		return "Let Wincast paste items back into the app you were using."
+		return "Let Wincast paste clips and snippets back into your previous app."
 	case 2:
-		return "Bring your shortcuts, favorites and clipboard history along."
+		return "Bring over your settings and snippets in one step."
 	default:
-		return "Wincast is ready. Press your shortcut anytime to start."
+		return "Wincast is ready. Press your hotkey anytime to get started."
 	}
 }

@@ -5,9 +5,10 @@ import (
 	"log"
 	"os"
 	"runtime"
-	"time"
 
 	"github.com/YYHCOPPOLO/wincast/go/internal/diagnostics"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -56,53 +57,118 @@ func (c *controller) diagnosticsView(ctx *ui.Context) {
 	tokens := theme.ForContext(ctx)
 	ctx.SetTheme(tokens.Theme())
 	defer ctx.Root().Background(tokens.PageBackground(ctx.Vibrancy()))
-	t := ctx.Theme()
+
+	kvRow := func(label, value string) {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title: label,
+		}, func() {
+			ui.Text(ctx, value).Font(theme.MonospaceFont).FontSize(theme.TrailingFont).
+				TextColor(tokens.TextSecondary).TextAlign(ui.End).Selectable()
+		})
+	}
+	pathRow := func(label, path string) {
+		p := path
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    label,
+			Subtitle: p,
+		}, func() {
+			copyTip := c.view.Text("复制路径", "Copy path")
+			if components.BarButton(ctx, tokens, components.BarButtonOptions{
+				Chrome:  components.BarButtonRounded,
+				Compact: true,
+				Tooltip: copyTip,
+				Label:   copyTip,
+			}, func() {
+				ui.Icon(ctx, icons.Glyph("copy")).Size(13, 13).TextColor(tokens.TextSecondary)
+			}).Clicked() {
+				c.copyText(p, false)
+			}
+			openTip := c.view.Text("打开目录", "Open folder")
+			if components.BarButton(ctx, tokens, components.BarButtonOptions{
+				Chrome:  components.BarButtonRounded,
+				Compact: true,
+				Tooltip: openTip,
+				Label:   openTip,
+			}, func() {
+				ui.Icon(ctx, icons.Glyph("folder")).Size(13, 13).TextColor(tokens.TextSecondary)
+			}).Clicked() {
+				_ = mygo.Shell.OpenPath(p)
+			}
+		})
+	}
+
 	ui.Column(ctx).Fill().Children(func() {
-		ui.Row(ctx).Padding(20).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(ctx, c.view.Text("Wincast 诊断", "Wincast Diagnostics")).FontSize(22).Grow(1).Role(ui.RoleHeading)
-			if ui.Button(ctx, c.view.Text("打开搜索面板", "Open search panel")).Clicked() {
+		ui.Row(ctx).Padding(18, 24).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+			ui.Column(ctx).Grow(1).Gap(2).Children(func() {
+				ui.Text(ctx, c.view.Text("Wincast 诊断", "Wincast Diagnostics")).
+					FontSize(theme.PageTitleFont).FontWeight(600).TextColor(tokens.Text).Role(ui.RoleHeading)
+				ui.Text(ctx, c.view.Text("运行时状态、进程资源占用与本地存储路径", "Runtime health, process metrics, and local data paths")).
+					FontSize(theme.PageSubtitleFont).TextColor(tokens.TextSecondary)
+			})
+			if ui.Button(ctx, c.view.Text("打开命令面板", "Open Palette")).Clicked() {
 				c.show()
 			}
-			if ui.Button(ctx, c.view.Text("刷新", "Refresh")).Clicked() {
+			if ui.PrimaryButton(ctx, c.view.Text("刷新采样", "Refresh")).Clicked() {
 				c.refreshDiagnostics()
 			}
 		})
-		ui.Divider(ctx)
+		components.Hairline(ctx, tokens)
+
 		ui.Scroll(ctx).Grow(1).Children(func() {
-			ui.Column(ctx).Padding(20).Gap(12).FillWidth().Selectable().Children(func() {
-				row := func(label, value string) {
-					ui.Column(ctx).Gap(3).Children(func() {
-						ui.Text(ctx, label).FontSize(12).TextColor(t.TextMuted)
-						ui.Text(ctx, value)
+			ui.Column(ctx).FillWidth().Padding(20, 24).Gap(16).Selectable().Children(func() {
+				components.SettingsCard(ctx, tokens, c.view.Text("运行环境", "Runtime Environment"), func() {
+					kvRow(c.view.Text("版本与平台", "Versions"), fmt.Sprintf("%s · MyGo %s · %s/%s", runtime.Version(), mygo.Version, runtime.GOOS, runtime.GOARCH))
+					kvRow(c.view.Text("最近采样时间", "Sampled at"), c.snapshot.At.Format("2006-01-02 15:04:05"))
+					kvRow(c.view.Text("可执行文件大小", "Executable size"), fmt.Sprintf("%.2f MiB (%d bytes)", float64(c.exeBytes)/(1024*1024), c.exeBytes))
+				})
+
+				components.SettingsCard(ctx, tokens, c.view.Text("进程资源", "Process Resources"), func() {
+					cpu := c.view.Text("尚无区间采样", "Not sampled yet")
+					if c.cpuMeasured {
+						cpu = fmt.Sprintf("%.3f%% (1 core)", c.cpuPercent)
+					}
+					kvRow(c.view.Text("工作集 / 私有内存", "Working Set / Private"), fmt.Sprintf("%s / %s", diagnostics.MiB(c.snapshot.WorkingSet), diagnostics.MiB(c.snapshot.PrivateBytes)))
+					kvRow(c.view.Text("Go 堆内存", "Go Heap"), diagnostics.MiB(c.snapshot.HeapBytes))
+					kvRow(c.view.Text("句柄 / Goroutines", "Handles / Goroutines"), fmt.Sprintf("%d / %d", c.snapshot.Handles, c.snapshot.Goroutines))
+					kvRow("CPU", cpu)
+				})
+
+				if len(c.displaySummary) > 0 {
+					components.SettingsCard(ctx, tokens, c.view.Text("显示器配置", "Displays"), func() {
+						for idx, display := range c.displaySummary {
+							kvRow(fmt.Sprintf(c.view.Text("显示器 %d", "Display %d"), idx+1), display)
+						}
 					})
 				}
-				row(c.view.Text("版本", "Versions"), fmt.Sprintf("%s · MyGo %s · %s/%s", runtime.Version(), mygo.Version, runtime.GOOS, runtime.GOARCH))
-				row(c.view.Text("采样", "Sample"), c.snapshot.At.Format(time.RFC3339))
-				cpu := c.view.Text("CPU尚无区间采样", "CPU interval has not been sampled")
-				if c.cpuMeasured {
-					cpu = fmt.Sprintf("CPU %.3f%% (one core, since last sample)", c.cpuPercent)
-				}
-				row(c.view.Text("进程资源", "Process resources"), fmt.Sprintf("WS %s · Private %s · Heap %s\nHandles %d · Goroutines %d · %s", diagnostics.MiB(c.snapshot.WorkingSet), diagnostics.MiB(c.snapshot.PrivateBytes), diagnostics.MiB(c.snapshot.HeapBytes), c.snapshot.Handles, c.snapshot.Goroutines, cpu))
-				row(c.view.Text("程序大小", "Executable size"), fmt.Sprintf("%d bytes", c.exeBytes))
-				for _, display := range c.displaySummary {
-					row(c.view.Text("显示器", "Display"), display)
-				}
-				row(c.view.Text("应用索引", "Application index"), fmt.Sprintf("%s · %d applications", c.storeStatus, c.catalogInfo.Count))
-				row(c.view.Text("词典", "Dictionary"), c.dictionaryStatus)
-				lookup := c.view.Text("尚无查询", "No lookup yet")
-				if c.lookupCount > 0 {
-					lookup = fmt.Sprintf("last lookup %dµs · canceled requests %d", c.lookupElapsed.Microseconds(), c.lookupCanceled)
-				}
-				row(c.view.Text("词典查询", "Dictionary lookup"), lookup)
-				row(c.view.Text("设置目录", "Settings folder"), c.profile.settings)
-				row(c.view.Text("缓存目录", "Cache folder"), c.profile.cache)
-				row(c.view.Text("日志", "Logs"), c.profile.logs)
+
+				components.SettingsCard(ctx, tokens, c.view.Text("索引与词典", "Index & Dictionary"), func() {
+					kvRow(c.view.Text("应用程序索引", "Application index"), fmt.Sprintf("%s · %d apps", c.storeStatus, c.catalogInfo.Count))
+					kvRow(c.view.Text("词典状态", "Dictionary"), c.dictionaryStatus)
+					lookup := c.view.Text("尚无查询", "No lookup yet")
+					if c.lookupCount > 0 {
+						lookup = fmt.Sprintf("%d µs · canceled %d", c.lookupElapsed.Microseconds(), c.lookupCanceled)
+					}
+					kvRow(c.view.Text("词典最近耗时", "Last lookup"), lookup)
+				})
+
+				components.SettingsCard(ctx, tokens, c.view.Text("本地目录", "Local Paths"), func() {
+					pathRow(c.view.Text("设置目录", "Settings folder"), c.profile.settings)
+					pathRow(c.view.Text("缓存目录", "Cache folder"), c.profile.cache)
+					pathRow(c.view.Text("日志目录", "Logs folder"), c.profile.logs)
+				})
 			})
 		})
-		ui.Divider(ctx)
-		ui.Row(ctx).Padding(12, 20).Gap(12).Children(func() {
-			ui.Text(ctx, c.view.Text(c.hotkey+" 唤出 · Tab 切换词典", c.hotkey+" opens the panel · Tab switches dictionary")).FontSize(12).TextColor(t.TextMuted).Grow(1)
-			if ui.Button(ctx, c.view.Text("退出", "Quit")).Clicked() {
+
+		components.Hairline(ctx, tokens)
+		ui.Row(ctx).Padding(12, 24).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+			components.KeyCapShortcut(ctx, tokens, c.hotkey, components.KeyCapFilled, components.KeyCapCompact)
+			ui.Text(ctx, c.view.Text("呼出命令面板", "Summon palette")).FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary)
+			ui.Spacer(ctx).Grow(1)
+			quitBtn := components.ModalActionButton(ctx, tokens, components.DialogAction{
+				Label: c.view.Text("退出 Wincast", "Quit Wincast"),
+				Role:  components.DialogRoleDestructive,
+			}, false)
+			if quitBtn.Clicked() {
 				mygo.App.Quit()
 			}
 		})

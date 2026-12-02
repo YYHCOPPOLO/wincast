@@ -6,6 +6,7 @@ import (
 	"github.com/YYHCOPPOLO/wincast/go/internal/domain"
 	"github.com/YYHCOPPOLO/wincast/go/internal/domain/template"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo/ui"
 )
@@ -150,67 +151,115 @@ func (v *View) argumentsBody(c *ui.Context, tokens theme.Tokens) {
 		return
 	}
 	current := form.Specs[form.Index]
-	progress := fmt.Sprintf(v.Text("参数 %d/%d", "Argument %d/%d"), form.Index+1, len(form.Specs))
-	ui.Row(c).Padding(8, 18).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, form.Entry.Name+" · "+progress).FontSize(theme.SectionFont).TextColor(tokens.TextTertiary).Grow(1).SingleLine().Role(ui.RoleHeading)
-		ui.Text(c, current.Name).FontSize(theme.RowFont).TextColor(tokens.Text).SingleLine()
+
+	// Top summary row: target name + step progress pill + filled argument chips.
+	ui.Column(c).FillWidth().Padding(theme.SpaceSM, theme.SpaceMD*2).Gap(theme.SpaceSM).Children(func() {
+		ui.Row(c).FillWidth().Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, form.Entry.Name).FontSize(theme.SectionFont).FontWeight(600).
+				TextColor(tokens.TextSecondary).Grow(1).SingleLine().Role(ui.RoleHeading)
+			ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceMD).Radius(theme.BarButtonHeight / 2).
+				Background(tokens.AccentSoft).Children(func() {
+				progress := fmt.Sprintf(v.Text("步骤 %d / %d", "Step %d / %d"), form.Index+1, len(form.Specs))
+				ui.Text(c, progress).FontSize(theme.KeyCapFont).FontWeight(600).
+					TextColor(tokens.PrimaryAction).SingleLine()
+			})
+		})
+		if form.Index > 0 {
+			ui.Row(c).FillWidth().Wrap().Gap(theme.SpaceSM).Children(func() {
+				for idx := 0; idx < form.Index; idx++ {
+					val := form.Values[idx]
+					if val == "" {
+						val = "—"
+					}
+					ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceMD).Gap(theme.SpaceXS).
+						AlignItems(ui.Center).Radius(theme.KeyCapRadius).
+						Background(tokens.CardFill).Border(1, tokens.CardStroke).
+						Children(func() {
+							ui.Icon(c, icons.Glyph("check")).Size(11, 11).TextColor(tokens.Success)
+							ui.Text(c, form.Specs[idx].Name+":").FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary).SingleLine()
+							ui.Text(c, val).FontSize(theme.CaptionFont).FontWeight(500).TextColor(tokens.Text).SingleLine()
+						})
+				}
+			})
+		}
 	})
+
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Padding(6, 18).Gap(2).Children(func() {
+		ui.Column(c).FillWidth().Padding(theme.SpaceXS, theme.SpaceMD, theme.SpaceXL, theme.SpaceMD).Gap(2).Children(func() {
+			components.SectionHeader(c, tokens, v.Text("参数步骤", "Arguments"), true)
 			for index, spec := range form.Specs {
 				subtitle := form.Values[index]
 				if subtitle == "" && index > form.Index {
-					subtitle = v.Text("尚未填写", "Not set yet")
+					subtitle = v.Text("待填写", "Pending")
+				} else if index == form.Index && subtitle == "" {
+					subtitle = v.Text("正在输入…", "Current field")
 				}
-				components.ResultRow(c, tokens, components.Row{
-					Fallback: v.argumentBadge(index),
+				rowSpec := components.Row{
 					Title:    spec.Name,
 					Subtitle: subtitle,
 					Selected: index == form.Index,
-					Trailing: specOptionsBadge(len(spec.Options)),
-				})
+					Badge:    specOptionsBadge(len(spec.Options), v.Chinese),
+				}
+				switch {
+				case index < form.Index:
+					rowSpec.GlyphIcon = icons.Glyph("check")
+					rowSpec.Tint = tokens.GreenSoft
+					rowSpec.GlyphColor = tokens.Success
+				case index == form.Index:
+					rowSpec.GlyphIcon = icons.Glyph("chevron-right")
+					rowSpec.Tint = tokens.AccentSoft
+					rowSpec.GlyphColor = tokens.PrimaryAction
+				default:
+					rowSpec.Fallback = fmt.Sprintf("%d", index+1)
+				}
+				components.ResultRow(c, tokens, rowSpec)
 			}
+
 			if len(current.Options) > 0 {
-				components.Section(c, tokens, v.Text("选项", "Options"))
+				components.SectionHeader(c, tokens, v.Text("可选项", "Options"), false)
 				for index, option := range current.Options {
 					selected := index == form.Choice
-					ui.Text(c, option).FontSize(theme.RowFont).
-						Height(theme.RowHeight).Padding(6, 12).Radius(theme.RowRadius).
-						Background(selectionFill(tokens, selected)).
-						TextColor(tokens.Text).SingleLine().Role(ui.RoleButton).
-						OnClick(func() { v.argumentChoose(index) })
+					idx := index
+					optRow := ui.Row(c).Height(theme.RowHeight).Padding(theme.SpaceSM, theme.SpaceMD).
+						Gap(theme.SpaceLG).AlignItems(ui.Center).Radius(theme.RowRadius).
+						Cursor(ui.CursorPointer).Role(ui.RoleButton).
+						OnClick(func() { v.argumentChoose(idx) })
+					target := ui.Transparent
+					if selected {
+						target = tokens.Selection
+					} else if optRow.Hovered() {
+						target = tokens.RowHover
+					}
+					optRow.Background(optRow.AnimateColor("arg-opt", target, theme.HoverAnim())).Children(func() {
+						ui.Row(c).Size(theme.ResultRowIcon, theme.ResultRowIcon).Center().Children(func() {
+							if selected {
+								ui.Icon(c, icons.Glyph("check")).Size(15, 15).TextColor(tokens.PrimaryAction)
+							} else {
+								ui.Box(c).Size(6, 6).Radius(3).Background(tokens.Border)
+							}
+						})
+						ui.Text(c, option).FontSize(theme.RowFont).TextColor(tokens.Text).Grow(1).SingleLine()
+					})
 				}
 			}
+
 			if form.Problem != "" {
-				ui.Text(c, form.Problem).FontSize(theme.TrailingFont).TextColor(tokens.Destructive).Padding(6, 12)
+				ui.Row(c).FillWidth().Padding(theme.SpaceMD, theme.SpaceXL).Gap(theme.SpaceMD).
+					AlignItems(ui.Center).Radius(theme.CardRadius).Background(tokens.DestructiveSoft).Children(func() {
+					ui.Icon(c, icons.Glyph("alert-triangle")).Size(14, 14).TextColor(tokens.Destructive)
+					ui.Text(c, form.Problem).FontSize(theme.TrailingFont).TextColor(tokens.Destructive).Grow(1)
+				})
 			}
 		})
 	})
 }
 
-func selectionFill(tokens theme.Tokens, selected bool) ui.Color {
-	if selected {
-		return tokens.Selection
-	}
-	return ui.Transparent
-}
-
-func (v *View) argumentBadge(index int) string {
-	if v.Argument == nil {
-		return ""
-	}
-	if index < v.Argument.Index {
-		return "✓"
-	}
-	if index == v.Argument.Index {
-		return "›"
-	}
-	return string(rune('1' + index%9))
-}
-
-func specOptionsBadge(count int) string {
+func specOptionsBadge(count int, chinese bool) string {
 	if count == 0 {
 		return ""
 	}
-	return "+" + string(rune('0'+min(count, 9)))
+	if chinese {
+		return fmt.Sprintf("%d 个选项", count)
+	}
+	return fmt.Sprintf("%d options", count)
 }

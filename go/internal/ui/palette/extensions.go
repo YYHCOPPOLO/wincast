@@ -14,6 +14,7 @@ import (
 
 	"github.com/YYHCOPPOLO/wincast/go/internal/domain/extension"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark"
@@ -448,16 +449,6 @@ func (v *View) extensionPlaceholder() string {
 	return v.Text("搜索…", "Search…")
 }
 
-func (v *View) extensionHints() string {
-	if v.ExtensionActions {
-		return v.Text("↑↓ 选择  ↵ 运行  Esc 关闭", "↑↓ choose  ↵ run  Esc close")
-	}
-	if len(v.extensionVisibleActions()) > 0 {
-		return v.Text("↵ 运行  Ctrl+K 操作", "↵ run  Ctrl+K actions")
-	}
-	return v.Text("Esc 返回", "Esc back")
-}
-
 // extensionMenuRequest opens the extension's action panel instead of the
 // application menu.
 func (v *View) extensionMenuRequest() {
@@ -469,11 +460,13 @@ func (v *View) extensionMenuRequest() {
 	}
 	if v.ExtensionActions {
 		v.ExtensionActions = false
+		v.ExtensionActionQuery = ""
 		return
 	}
 	if len(v.extensionVisibleActions()) > 0 {
 		v.ExtensionActions = true
 		v.ExtensionActionAt = 0
+		v.ExtensionActionQuery = ""
 	}
 }
 
@@ -493,12 +486,29 @@ func (v *View) extensionRunAction(action ExtensionAction) {
 		return
 	}
 	v.ExtensionActions = false
+	v.ExtensionActionQuery = ""
 	v.extensionDispatch(action.Handler)
+}
+
+func (v *View) extensionFilteredActions() []ExtensionAction {
+	all := v.extensionVisibleActions()
+	query := strings.ToLower(strings.TrimSpace(v.ExtensionActionQuery))
+	if query == "" {
+		return all
+	}
+	filtered := make([]ExtensionAction, 0, len(all))
+	for _, action := range all {
+		if strings.Contains(strings.ToLower(action.Title), query) ||
+			strings.Contains(strings.ToLower(action.Section), query) {
+			filtered = append(filtered, action)
+		}
+	}
+	return filtered
 }
 
 func (v *View) extensionOpen() {
 	if v.ExtensionActions {
-		actions := v.extensionVisibleActions()
+		actions := v.extensionFilteredActions()
 		if v.ExtensionActionAt >= 0 && v.ExtensionActionAt < len(actions) {
 			v.extensionRunAction(actions[v.ExtensionActionAt])
 		}
@@ -531,7 +541,13 @@ func (v *View) extensionOpen() {
 
 func (v *View) extensionEscape() bool {
 	if v.ExtensionActions {
+		if v.ExtensionActionQuery != "" {
+			v.ExtensionActionQuery = ""
+			v.ExtensionActionAt = 0
+			return true
+		}
 		v.ExtensionActions = false
+		v.Input.Focus()
 		return true
 	}
 	if v.Mode != ModeExtension {
@@ -555,7 +571,7 @@ func (v *View) extensionEscape() bool {
 
 func (v *View) extensionMove(step int) {
 	if v.ExtensionActions {
-		actions := v.extensionVisibleActions()
+		actions := v.extensionFilteredActions()
 		if len(actions) == 0 {
 			return
 		}
@@ -680,16 +696,17 @@ func (v *View) extensionSearchChanged(text string) {
 func (v *View) extensionBody(c *ui.Context, tokens theme.Tokens) {
 	v.EnsureExtension()
 	if v.ExtensionError != "" {
-		ui.Column(c).Fill().Padding(24).Gap(8).Children(func() {
-			ui.Text(c, v.ExtensionError).FontSize(theme.RowFont).TextColor(tokens.TextSecondary)
-			ui.Text(c, v.Text("Esc 返回", "Esc back")).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("alert-triangle"),
+			Title:    v.Text("扩展运行出错", "Extension error"),
+			Subtitle: v.ExtensionError,
 		})
 		return
 	}
 	if v.ExtensionLoading && v.ExtensionScreen == nil {
-		ui.Row(c).Fill().Center().Children(func() {
-			ui.Spinner(c).Size(16, 16)
-			ui.Text(c, v.Text("正在启动…", "Starting…")).FontSize(theme.RowFont).TextColor(tokens.TextSecondary)
+		ui.Column(c).Fill().Center().Gap(theme.SpaceMD).Children(func() {
+			ui.Spinner(c).Size(18, 18)
+			ui.Text(c, v.Text("正在启动扩展…", "Starting extension…")).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
 		})
 		return
 	}
@@ -706,7 +723,11 @@ func (v *View) extensionBody(c *ui.Context, tokens theme.Tokens) {
 	case extensionForm:
 		v.extensionFormBody(c, tokens)
 	default:
-		ui.Text(c, v.ExtensionScreen.Unsupported).FontSize(theme.RowFont).TextColor(tokens.TextSecondary).Padding(24)
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("puzzle"),
+			Title:    v.Text("暂不支持此视图", "Unsupported view"),
+			Subtitle: v.ExtensionScreen.Unsupported,
+		})
 	}
 }
 
@@ -714,18 +735,26 @@ func (v *View) extensionGridBody(c *ui.Context, tokens theme.Tokens) {
 	screen := v.ExtensionScreen
 	if len(screen.Items) == 0 {
 		if screen.EmptyView != nil {
-			ui.Text(c, screen.EmptyView.TextProp("title")).FontSize(theme.RowFont).TextColor(tokens.TextSecondary).Padding(24)
-			if description := screen.EmptyView.TextProp("description"); description != "" {
-				ui.Text(c, description).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Padding(24, 0)
+			title := screen.EmptyView.TextProp("title")
+			if title == "" {
+				title = v.Text("没有结果", "No results")
 			}
+			components.EmptyState(c, tokens, components.EmptyStateOptions{
+				Icon:     icons.Glyph("puzzle"),
+				Title:    title,
+				Subtitle: screen.EmptyView.TextProp("description"),
+			})
 		} else if !screen.Loading {
-			ui.Text(c, v.Text("没有结果", "No results")).FontSize(theme.RowFont).TextColor(tokens.TextTertiary).Padding(24)
+			components.EmptyState(c, tokens, components.EmptyStateOptions{
+				Icon:  icons.Glyph("puzzle"),
+				Title: v.Text("没有结果", "No results"),
+			})
 		}
 		return
 	}
 	ui.Scroll(c).Fill().TrackScroll(&v.extensionDetail).Children(func() {
-		ui.Column(c).FillWidth().Padding(10, 8, 12).Gap(10).Children(func() {
-			for _, section := range screen.Sections {
+		ui.Column(c).FillWidth().Padding(theme.SpaceMD, theme.SpaceMD, theme.SpaceXL, theme.SpaceMD).Gap(theme.SpaceLG).Children(func() {
+			for secIdx, section := range screen.Sections {
 				if section.Title != "" || section.Subtitle != "" {
 					title := section.Title
 					if section.Subtitle != "" {
@@ -734,12 +763,12 @@ func (v *View) extensionGridBody(c *ui.Context, tokens theme.Tokens) {
 						}
 						title += section.Subtitle
 					}
-					ui.Text(c, title).FontSize(theme.SectionFont).TextColor(tokens.TextTertiary).Padding(4, 4, 2)
+					components.SectionHeader(c, tokens, title, secIdx == 0)
 				}
 				if len(section.Items) == 0 {
 					continue
 				}
-				ui.Grid(c).FillWidth().Columns(max(screen.GridColumns, 1)).Gap(10).Children(func() {
+				ui.Grid(c).FillWidth().Columns(max(screen.GridColumns, 1)).Gap(theme.SpaceLG).Children(func() {
 					for _, item := range section.Items {
 						v.extensionGridCell(c, tokens, item)
 					}
@@ -753,24 +782,28 @@ func (v *View) extensionGridCell(c *ui.Context, tokens theme.Tokens, item *exten
 	screen := v.ExtensionScreen
 	node := item.Node
 	selected := item.Index == v.ExtensionChosen
-	element := ui.Column(c).Gap(4)
+	element := ui.Column(c).Gap(theme.SpaceXS).Padding(theme.SpaceXS).Radius(theme.RowRadius).Cursor(ui.CursorPointer)
+	cellBg := ui.Transparent
 	if selected {
-		element = element.Background(tokens.Selection)
+		cellBg = tokens.Selection
+	} else if element.Hovered() {
+		cellBg = tokens.RowHover
 	}
-	element = element.Padding(4).Radius(8)
-	element.Children(func() {
+	element.Background(element.AnimateColor("ext-grid-cell", cellBg, theme.HoverAnim())).Children(func() {
 		tile := ui.Column(c).FillWidth().AspectRatio(float32(screen.GridAspect)).
-			AlignItems(ui.Center).Justify(ui.Center).Radius(10)
+			AlignItems(ui.Center).Justify(ui.Center).Radius(theme.CardRadius)
 		fill := tokens.CardFill
 		switch {
 		case selected:
 			fill = tokens.Selection
 		case tile.Hovered():
-			fill = tokens.RowHover
+			fill = tokens.CardHover
 		}
-		tile.Background(fill)
+		tile.Background(tile.AnimateColor("ext-grid-tile", fill, theme.HoverAnim()))
 		if selected {
 			tile.Border(2, tokens.Accent)
+		} else {
+			tile.Border(1, tokens.CardStroke)
 		}
 		tile.Children(func() {
 			if picture, ok := v.extensionBitmap(node.Props["content"]); ok {
@@ -778,7 +811,7 @@ func (v *View) extensionGridCell(c *ui.Context, tokens theme.Tokens, item *exten
 				if screen.GridFills {
 					fit = ui.Cover
 				}
-				ui.Image(c, picture).Fill().Fit(fit)
+				ui.Image(c, picture).Fill().Fit(fit).Radius(theme.CardRadius)
 				return
 			}
 			if vector, ok := v.extensionVector(node.Props["content"]); ok {
@@ -795,7 +828,7 @@ func (v *View) extensionGridCell(c *ui.Context, tokens theme.Tokens, item *exten
 				}
 				if color, ok := content["color"]; ok {
 					red, green, blue := extensionColorRGB(color, 127, 127, 127)
-					tile.Background(ui.RGBA(red, green, blue, 255))
+					tile.Background(ui.RGB(red, green, blue))
 					return
 				}
 			}
@@ -806,10 +839,10 @@ func (v *View) extensionGridCell(c *ui.Context, tokens theme.Tokens, item *exten
 			v.extensionIconElement(c, tokens, extension.NullValue, false)
 		})
 		if title := extensionNodeText(node, "title"); title != "" {
-			ui.Text(c, title).FontSize(theme.TrailingFont).TextColor(tokens.Text).SingleLine().PaddingX(2)
+			ui.Text(c, title).FontSize(theme.TrailingFont).FontWeight(500).TextColor(tokens.Text).SingleLine().PaddingX(2)
 		}
 		if subtitle := extensionNodeText(node, "subtitle"); subtitle != "" {
-			ui.Text(c, subtitle).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).SingleLine().PaddingX(2)
+			ui.Text(c, subtitle).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary).SingleLine().PaddingX(2)
 		}
 	})
 	if element.Clicked() {
@@ -825,12 +858,20 @@ func (v *View) extensionListBody(c *ui.Context, tokens theme.Tokens) {
 	screen := v.ExtensionScreen
 	if len(screen.Items) == 0 {
 		if screen.EmptyView != nil {
-			ui.Text(c, screen.EmptyView.TextProp("title")).FontSize(theme.RowFont).TextColor(tokens.TextSecondary).Padding(24)
-			if description := screen.EmptyView.TextProp("description"); description != "" {
-				ui.Text(c, description).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Padding(24, 0)
+			title := screen.EmptyView.TextProp("title")
+			if title == "" {
+				title = v.Text("没有结果", "No results")
 			}
+			components.EmptyState(c, tokens, components.EmptyStateOptions{
+				Icon:     icons.Glyph("puzzle"),
+				Title:    title,
+				Subtitle: screen.EmptyView.TextProp("description"),
+			})
 		} else if !screen.Loading {
-			ui.Text(c, v.Text("没有结果", "No results")).FontSize(theme.RowFont).TextColor(tokens.TextTertiary).Padding(24)
+			components.EmptyState(c, tokens, components.EmptyStateOptions{
+				Icon:  icons.Glyph("puzzle"),
+				Title: v.Text("没有结果", "No results"),
+			})
 		}
 		return
 	}
@@ -848,10 +889,12 @@ func (v *View) extensionListBody(c *ui.Context, tokens theme.Tokens) {
 func (v *View) extensionRows(c *ui.Context, tokens theme.Tokens) {
 	screen := v.ExtensionScreen
 	ui.Scroll(c).Fill().TrackScroll(&v.extensionDetail).Children(func() {
-		ui.Column(c).FillWidth().Padding(0, 4, 8).Children(func() {
+		ui.Column(c).FillWidth().Padding(theme.SpaceXS, theme.SpaceMD, theme.SpaceXL, theme.SpaceMD).Gap(1).Children(func() {
+			firstHeader := true
 			for _, row := range screen.Rows {
 				if row.Header {
-					ui.Text(c, row.Title).FontSize(theme.SectionFont).TextColor(tokens.TextTertiary).Padding(10, 12, 2)
+					components.SectionHeader(c, tokens, row.Title, firstHeader)
+					firstHeader = false
 					continue
 				}
 				if row.Item == nil {
@@ -871,7 +914,8 @@ func (v *View) extensionRow(c *ui.Context, tokens theme.Tokens, item *extensionI
 	selected := item.Index == v.ExtensionChosen
 	title := extensionNodeText(node, "title")
 	subtitle := extensionNodeText(node, "subtitle")
-	element := ui.Row(c).Height(theme.RowHeight).Padding(6, 8).Gap(10).AlignItems(ui.Center).Radius(theme.RowRadius)
+	element := ui.Row(c).Height(theme.RowHeight).Padding(theme.SpaceSM, theme.SpaceMD).Gap(theme.SpaceLG).
+		AlignItems(ui.Center).Radius(theme.RowRadius).Cursor(ui.CursorPointer)
 	fill := ui.Transparent
 	switch {
 	case selected:
@@ -879,7 +923,7 @@ func (v *View) extensionRow(c *ui.Context, tokens theme.Tokens, item *extensionI
 	case element.Hovered():
 		fill = tokens.RowHover
 	}
-	element.Background(fill).Children(func() {
+	element.Background(element.AnimateColor("ext-row", fill, theme.HoverAnim())).Children(func() {
 		v.extensionIconElement(c, tokens, node.Props["icon"], false)
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
 			ui.Text(c, title).FontSize(theme.RowFont).TextColor(tokens.Text).SingleLine()
@@ -888,10 +932,17 @@ func (v *View) extensionRow(c *ui.Context, tokens theme.Tokens, item *extensionI
 			}
 		})
 		if accessories := node.Array("accessories"); len(accessories) > 0 {
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 				for _, accessory := range accessories {
 					if text := extensionAccessoryText(accessory); text != "" {
-						ui.Text(c, text).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).SingleLine()
+						if obj, ok := accessory.ObjectValue(); ok && obj["tag"].Kind != extension.ValueNull {
+							ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceSM).Radius(theme.KeyCapRadius).
+								Background(tokens.ControlSurface).Children(func() {
+								ui.Text(c, text).FontSize(theme.KeyCapFont).FontWeight(500).TextColor(tokens.TextSecondary).SingleLine()
+							})
+						} else {
+							ui.Text(c, text).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).SingleLine()
+						}
 					}
 				}
 			})
@@ -1482,27 +1533,32 @@ func (v *View) extensionMarkdown(c *ui.Context, tokens theme.Tokens, markdown st
 				size = 15
 			}
 			ui.Text(c, string(typed.Text(source))).
-				FontSize(size).FontWeight(600).TextColor(tokens.Text).Padding(8, 0, 2)
+				FontSize(size).FontWeight(600).TextColor(tokens.Text).Padding(theme.SpaceLG, 0, theme.SpaceXS, 0)
 			return ast.WalkSkipChildren, nil
 		case *ast.Paragraph:
 			if image, ok := typed.FirstChild().(*ast.Image); ok && typed.ChildCount() == 1 {
 				v.extensionMarkdownImage(c, tokens, string(image.Destination), string(image.Text(source)))
 				return ast.WalkSkipChildren, nil
 			}
-			ui.RichText(c, extensionInline(source, typed)...).Padding(2, 0)
+			ui.RichText(c, extensionInline(source, typed, tokens)...).Padding(theme.SpaceXS, 0)
 			return ast.WalkSkipChildren, nil
 		case *ast.List:
 			return ast.WalkContinue, nil
 		case *ast.ListItem:
-			prefix := "•  "
-			if node.Parent() != nil {
-				if list, ok := node.Parent().(*ast.List); ok && list.IsOrdered() {
-					prefix = "1.  "
+			prefix := "•"
+			if list, ok := node.Parent().(*ast.List); ok && list.IsOrdered() {
+				num := list.Start
+				if num <= 0 {
+					num = 1
 				}
+				for prev := node.PreviousSibling(); prev != nil; prev = prev.PreviousSibling() {
+					num++
+				}
+				prefix = fmt.Sprintf("%d.", num)
 			}
-			ui.Row(c).Padding(2, 0).Gap(6).Children(func() {
-				ui.Text(c, prefix).FontSize(theme.RowFont).TextColor(tokens.TextTertiary)
-				ui.RichText(c, extensionInline(source, typed)...).Grow(1)
+			ui.Row(c).Padding(theme.SpaceXXS, 0).Gap(theme.SpaceMD).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, prefix).FontSize(theme.RowFont).FontWeight(500).TextColor(tokens.TextSecondary).Width(20).TextAlign(ui.End)
+				ui.RichText(c, extensionInline(source, typed, tokens)...).Grow(1)
 			})
 			return ast.WalkSkipChildren, nil
 		case *ast.FencedCodeBlock:
@@ -1511,9 +1567,17 @@ func (v *View) extensionMarkdown(c *ui.Context, tokens theme.Tokens, markdown st
 				segment := typed.Lines().At(line)
 				builder.Write(segment.Value(source))
 			}
-			ui.Text(c, strings.TrimRight(builder.String(), "\n")).
-				Font("Cascadia Mono").FontSize(theme.TrailingFont).TextColor(tokens.Text).
-				Padding(8, 8).Background(tokens.CardFill).Radius(6)
+			lang := strings.TrimSpace(string(typed.Language(source)))
+			ui.Column(c).FillWidth().Padding(theme.SpaceMD, theme.SpaceXL).Gap(theme.SpaceXS).
+				Radius(theme.MenuRadius).Background(tokens.CardFill).Border(1, tokens.CardStroke).
+				Children(func() {
+					if lang != "" {
+						ui.Text(c, strings.ToUpper(lang)).FontSize(theme.CompactKeyCapFont).FontWeight(600).
+							TextColor(tokens.TextTertiary).SingleLine()
+					}
+					ui.Text(c, strings.TrimRight(builder.String(), "\n")).
+						Font(theme.MonospaceFont).FontSize(theme.CodeFont).TextColor(tokens.Text).Selectable()
+				})
 			return ast.WalkSkipChildren, nil
 		case *ast.CodeBlock:
 			var builder strings.Builder
@@ -1521,16 +1585,24 @@ func (v *View) extensionMarkdown(c *ui.Context, tokens theme.Tokens, markdown st
 				segment := typed.Lines().At(line)
 				builder.Write(segment.Value(source))
 			}
-			ui.Text(c, strings.TrimRight(builder.String(), "\n")).
-				Font("Cascadia Mono").FontSize(theme.TrailingFont).TextColor(tokens.Text).
-				Padding(8, 8).Background(tokens.CardFill).Radius(6)
+			ui.Column(c).FillWidth().Padding(theme.SpaceMD, theme.SpaceXL).
+				Radius(theme.MenuRadius).Background(tokens.CardFill).Border(1, tokens.CardStroke).
+				Children(func() {
+					ui.Text(c, strings.TrimRight(builder.String(), "\n")).
+						Font(theme.MonospaceFont).FontSize(theme.CodeFont).TextColor(tokens.Text).Selectable()
+				})
 			return ast.WalkSkipChildren, nil
 		case *ast.Blockquote:
-			ui.Text(c, string(typed.Text(source))).
-				FontSize(theme.RowFont).TextColor(tokens.TextSecondary).Padding(4, 10)
+			ui.Row(c).FillWidth().Padding(theme.SpaceXS, 0, theme.SpaceXS, theme.SpaceXL).
+				BorderWidth(0, 0, 0, 2).BorderColor(tokens.Border).Children(func() {
+				ui.Text(c, string(typed.Text(source))).
+					FontSize(theme.RowFont).TextColor(tokens.TextSecondary).Grow(1)
+			})
 			return ast.WalkSkipChildren, nil
 		case *ast.ThematicBreak:
-			components.Hairline(c, tokens)
+			ui.Box(c).FillWidth().Padding(theme.SpaceSM, 0).Children(func() {
+				components.Hairline(c, tokens)
+			})
 			return ast.WalkSkipChildren, nil
 		case *ast.HTMLBlock:
 			return ast.WalkSkipChildren, nil
@@ -1539,7 +1611,7 @@ func (v *View) extensionMarkdown(c *ui.Context, tokens theme.Tokens, markdown st
 	})
 }
 
-func extensionInline(source []byte, node ast.Node) []ui.Span {
+func extensionInline(source []byte, node ast.Node, tokens theme.Tokens) []ui.Span {
 	spans := make([]ui.Span, 0)
 	var walk func(ast.Node, ui.Span)
 	walk = func(current ast.Node, style ui.Span) {
@@ -1554,9 +1626,9 @@ func extensionInline(source []byte, node ast.Node) []ui.Span {
 			style.Text = string(typed.Value)
 			spans = append(spans, style)
 		case *ast.CodeSpan:
-			style.Font = "Cascadia Mono"
-			style.Background = ui.RGBA(127, 127, 127, 28)
-			style.Radius = 3
+			style.Font = theme.MonospaceFont
+			style.Background = tokens.ControlSurface
+			style.Radius = 4
 			for child := current.FirstChild(); child != nil; child = child.NextSibling() {
 				walk(child, style)
 			}
@@ -1570,11 +1642,13 @@ func extensionInline(source []byte, node ast.Node) []ui.Span {
 				walk(child, style)
 			}
 		case *ast.Link:
+			style.Color = tokens.PrimaryAction
 			style.Underline = true
 			for child := current.FirstChild(); child != nil; child = child.NextSibling() {
 				walk(child, style)
 			}
 		case *ast.AutoLink:
+			style.Color = tokens.PrimaryAction
 			style.Underline = true
 			style.Text = string(typed.Label(source))
 			spans = append(spans, style)
@@ -1584,7 +1658,7 @@ func extensionInline(source []byte, node ast.Node) []ui.Span {
 			}
 		}
 	}
-	walk(node, ui.Span{Size: theme.RowFont})
+	walk(node, ui.Span{Size: theme.RowFont, Color: tokens.Text})
 	return spans
 }
 
@@ -1611,43 +1685,49 @@ func (v *View) extensionMarkdownImage(c *ui.Context, tokens theme.Tokens, destin
 }
 
 func (v *View) extensionMetadata(c *ui.Context, tokens theme.Tokens, metadata *extension.Node) {
-	components.Hairline(c, tokens)
-	ui.Column(c).FillWidth().Padding(6, 0).Gap(2).Children(func() {
-		for _, child := range metadata.Children {
-			switch child.Type {
-			case "Detail.Metadata.Separator":
-				components.Hairline(c, tokens)
-			case "Detail.Metadata.Label":
-				label := extensionNodeText(child, "title")
-				value := extensionNodeText(child, "text")
-				ui.Row(c).FillWidth().Gap(12).Children(func() {
-					ui.Text(c, label).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Width(110)
-					ui.Text(c, value).FontSize(theme.TrailingFont).TextColor(tokens.Text).Grow(1)
-				})
-			case "Detail.Metadata.Link":
-				ui.Row(c).FillWidth().Gap(12).Children(func() {
-					ui.Text(c, extensionNodeText(child, "title")).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Width(110)
-					ui.Text(c, extensionNodeText(child, "target")).FontSize(theme.TrailingFont).TextColor(tokens.Accent).Grow(1)
-				})
-			case "Detail.Metadata.TagList":
-				ui.Row(c).FillWidth().Gap(12).Children(func() {
-					ui.Text(c, extensionNodeText(child, "title")).FontSize(theme.TrailingFont).
-						TextColor(tokens.TextTertiary).Width(110)
-					ui.Row(c).Grow(1).Gap(4).Children(func() {
-						for _, tag := range child.Children {
-							text := extensionNodeText(tag, "text")
-							if text == "" {
-								continue
-							}
-							red, green, blue := extensionColorRGB(tag.Props["color"], 153, 153, 158)
-							ui.Text(c, text).FontSize(theme.TrailingFont).
-								TextColor(ui.RGBA(red, green, blue, 255)).
-								Padding(1, 6).Radius(4).Background(ui.RGBA(red, green, blue, 38))
-						}
+	ui.Column(c).FillWidth().Padding(theme.SpaceXL, 0, 0, 0).Gap(theme.SpaceSM).Children(func() {
+		components.Hairline(c, tokens)
+		ui.Column(c).FillWidth().Padding(theme.SpaceSM, 0).Gap(theme.SpaceSM).Children(func() {
+			for _, child := range metadata.Children {
+				switch child.Type {
+				case "Detail.Metadata.Separator":
+					ui.Box(c).FillWidth().Padding(theme.SpaceXS, 0).Children(func() {
+						components.Hairline(c, tokens)
 					})
-				})
+				case "Detail.Metadata.Label":
+					label := extensionNodeText(child, "title")
+					value := extensionNodeText(child, "text")
+					ui.Row(c).FillWidth().Gap(theme.SpaceXL).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, label).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Width(120).SingleLine()
+						ui.Text(c, value).FontSize(theme.TrailingFont).TextColor(tokens.Text).Grow(1)
+					})
+				case "Detail.Metadata.Link":
+					ui.Row(c).FillWidth().Gap(theme.SpaceXL).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, extensionNodeText(child, "title")).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Width(120).SingleLine()
+						ui.Text(c, extensionNodeText(child, "target")).FontSize(theme.TrailingFont).TextColor(tokens.PrimaryAction).Underline().Grow(1)
+					})
+				case "Detail.Metadata.TagList":
+					ui.Row(c).FillWidth().Gap(theme.SpaceXL).AlignItems(ui.Start).Children(func() {
+						ui.Text(c, extensionNodeText(child, "title")).FontSize(theme.TrailingFont).
+							TextColor(tokens.TextTertiary).Width(120).SingleLine()
+						ui.Row(c).Grow(1).Wrap().Gap(theme.SpaceXS).Children(func() {
+							for _, tag := range child.Children {
+								text := extensionNodeText(tag, "text")
+								if text == "" {
+									continue
+								}
+								red, green, blue := extensionColorRGB(tag.Props["color"], 153, 153, 158)
+								tint := ui.RGB(red, green, blue)
+								ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceSM).Radius(theme.KeyCapRadius).
+									Background(tint.Alpha(0.16)).Children(func() {
+									ui.Text(c, text).FontSize(theme.CaptionFont).FontWeight(500).TextColor(tint).SingleLine()
+								})
+							}
+						})
+					})
+				}
 			}
-		}
+		})
 	})
 }
 
@@ -1730,48 +1810,126 @@ func extensionColorRGB(value extension.Value, fallbackRed, fallbackGreen, fallba
 }
 
 func (v *View) extensionActionsPanel(c *ui.Context, tokens theme.Tokens) {
-	actions := v.extensionVisibleActions()
-	if len(actions) == 0 {
+	allActions := v.extensionVisibleActions()
+	if len(allActions) == 0 {
 		v.ExtensionActions = false
+		v.ExtensionActionQuery = ""
 		return
 	}
-	if v.ExtensionActionAt >= len(actions) {
-		v.ExtensionActionAt = len(actions) - 1
+	actions := v.extensionFilteredActions()
+	if len(actions) == 0 {
+		v.ExtensionActionAt = -1
+	} else if v.ExtensionActionAt < 0 || v.ExtensionActionAt >= len(actions) {
+		v.ExtensionActionAt = 0
 	}
+
 	ui.Overlay(c, func() {
-		panel := ui.Column(c).Absolute().Right(12).Top(theme.HeaderHeight+2*theme.HeaderPadding+8).
-			Width(300).MaxHeight(360).Padding(6).Gap(2).
-			Background(tokens.CardFill).Border(1, tokens.Line2).Radius(10)
+		// Footer-anchored PopoverMenu: outer 16 DIP radius, 6 DIP inset -> concentric 10 DIP rows.
+		panel := ui.Column(c).
+			Absolute().
+			Right(theme.SpaceMD).
+			Bottom(theme.BottomBarHeight+theme.SpaceXS).
+			Width(310).
+			MaxHeight(340).
+			Radius(theme.MenuPanelRadius).
+			Background(tokens.PopoverSurface).
+			Border(1, tokens.PopoverBorder).
+			Shadow(0, 16, 40, 0, tokens.PopoverShadow).
+			Clip()
+
 		panel.Children(func() {
-			ui.Scroll(c).Fill().Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
+			ui.Scroll(c).Grow(1).MaxHeight(286).Children(func() {
+				ui.Column(c).FillWidth().Padding(theme.SpaceSM).Gap(1).Children(func() {
+					if len(actions) == 0 {
+						ui.Row(c).FillWidth().Height(36).Center().Children(func() {
+							ui.Text(c, v.Text("无匹配操作", "No Results")).
+								FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+						})
+						return
+					}
 					lastSection := ""
 					for index, action := range actions {
 						if action.Section != "" && action.Section != lastSection {
+							if index > 0 {
+								ui.Box(c).FillWidth().Padding(theme.SpaceXS, theme.SpaceMD).Children(func() {
+									components.Hairline(c, tokens)
+								})
+							}
 							lastSection = action.Section
-							ui.Text(c, action.Section).FontSize(theme.SectionFont).TextColor(tokens.TextTertiary).Padding(6, 8, 2)
+							ui.Text(c, action.Section).
+								FontSize(theme.SectionFont).FontWeight(500).
+								TextColor(tokens.TextTertiary).Padding(theme.SpaceXS, theme.SpaceMD, theme.SpaceXXS, theme.SpaceMD)
 						}
-						row := ui.Row(c).Height(32).Padding(6, 8).Gap(8).AlignItems(ui.Center).Radius(6)
-						fill := ui.Transparent
+						selected := index == v.ExtensionActionAt
+						act := action
+						row := ui.Row(c).
+							Height(34).
+							Padding(theme.SpaceXS, theme.SpaceMD).
+							Gap(theme.SpaceMD).
+							AlignItems(ui.Center).
+							Radius(theme.MenuRowRadius).
+							Cursor(ui.CursorPointer)
+						target := ui.Transparent
 						switch {
-						case index == v.ExtensionActionAt:
-							fill = tokens.Selection
+						case selected:
+							target = tokens.MenuHover
 						case row.Hovered():
-							fill = tokens.RowHover
+							target = tokens.RowHover
 						}
-						row.Background(fill).Children(func() {
-							ui.Text(c, action.Title).FontSize(theme.RowFont).TextColor(tokens.Text).Grow(1).SingleLine()
-							if action.Shortcut != "" {
-								ui.Text(c, action.Shortcut).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+						labelColor := tokens.Text
+						if act.Destructive {
+							labelColor = tokens.Destructive
+						}
+						row.Background(row.AnimateColor("ext-act", target, theme.HoverAnim())).Children(func() {
+							ui.Text(c, act.Title).FontSize(theme.RowFont).TextColor(labelColor).Grow(1).SingleLine()
+							if act.Shortcut != "" {
+								components.KeyCapShortcut(c, tokens, act.Shortcut, components.KeyCapOutlined, components.KeyCapCompact)
 							}
 						})
 						if row.Clicked() {
-							v.extensionRunAction(action)
+							v.extensionRunAction(act)
 						}
 					}
 				})
 			})
+			components.Hairline(c, tokens)
+			ui.Row(c).FillWidth().Height(36).Padding(0, theme.SpaceXL).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icons.Glyph("search")).Size(13, 13).TextColor(tokens.TextTertiary)
+				search := ui.TextInputBase(c, &v.ExtensionActionQuery).
+					Grow(1).
+					FontSize(theme.TrailingFont).
+					Placeholder(v.Text("筛选操作…", "Search actions…")).
+					AutoFocus().
+					OnTextKey(func(key ui.TextKey) bool {
+						if key.Mods != 0 {
+							return false
+						}
+						switch key.Key {
+						case ui.KeyDown:
+							v.extensionMove(1)
+							return true
+						case ui.KeyUp:
+							v.extensionMove(-1)
+							return true
+						case ui.KeyEnter:
+							v.extensionOpen()
+							return true
+						case ui.KeyEscape:
+							v.extensionEscape()
+							return true
+						}
+						return false
+					})
+				if search.Changed() {
+					v.ExtensionActionAt = 0
+				}
+			})
 		})
+		if panel.PressedOutside() {
+			v.ExtensionActions = false
+			v.ExtensionActionQuery = ""
+			v.Input.Focus()
+		}
 	})
 }
 
@@ -1943,12 +2101,30 @@ func (v *View) extensionFeedback(c *ui.Context, tokens theme.Tokens) {
 	for _, child := range v.ExtensionTree.Feedback.Children {
 		switch child.Type {
 		case "Toast":
+			style := strings.ToLower(child.TextProp("style"))
 			ui.Overlay(c, func() {
-				ui.Row(c).Absolute().Bottom(70).Left(0).Right(0).Justify(ui.Center).Children(func() {
-					pill := ui.Row(c).Padding(10, 14).Gap(12).AlignItems(ui.Center).
-						Background(tokens.CardFill).Border(1, tokens.Line2).Radius(10)
+				ui.Row(c).Absolute().Bottom(theme.BottomBarHeight+theme.SpaceMD).Left(theme.SpaceXL).Right(theme.SpaceXL).Justify(ui.Center).Children(func() {
+					pill := ui.Row(c).
+						MaxWidth(theme.HUDMaxWidth).
+						Padding(theme.SpaceLG, 14).
+						Gap(theme.SpaceLG).
+						AlignItems(ui.Center).
+						Radius(theme.MenuPanelRadius).
+						Background(tokens.PopoverSurface).
+						Border(1, tokens.PopoverBorder).
+						Shadow(0, 12, 32, 0, tokens.PopoverShadow)
 					pill.Children(func() {
-						ui.Column(c).Gap(1).Children(func() {
+						switch style {
+						case "success":
+							ui.Icon(c, icons.Glyph("check-circle")).Size(16, 16).TextColor(tokens.Success)
+						case "failure":
+							ui.Icon(c, icons.Glyph("alert-triangle")).Size(16, 16).TextColor(tokens.Destructive)
+						case "animated":
+							ui.Spinner(c).Size(15, 15)
+						default:
+							ui.Icon(c, icons.Glyph("info")).Size(16, 16).TextColor(tokens.TextSecondary)
+						}
+						ui.Column(c).Gap(1).Grow(1).Children(func() {
 							ui.Text(c, extensionNodeText(child, "title")).FontSize(theme.RowFont).FontWeight(600).TextColor(tokens.Text)
 							if message := extensionNodeText(child, "message"); message != "" {
 								ui.Text(c, message).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
@@ -1958,8 +2134,15 @@ func (v *View) extensionFeedback(c *ui.Context, tokens theme.Tokens) {
 							if action.Type != "Toast.Action" {
 								continue
 							}
-							if ui.Button(c, extensionNodeText(action, "title")).Clicked() {
-								v.extensionDispatch(action.Handler("onAction"))
+							act := action
+							btn := components.BarButton(c, tokens, components.BarButtonOptions{
+								Chrome: components.BarButtonCapsule,
+								Label:  extensionNodeText(act, "title"),
+							}, func() {
+								ui.Text(c, extensionNodeText(act, "title")).FontSize(theme.TrailingFont).FontWeight(600).TextColor(tokens.PrimaryAction).SingleLine()
+							})
+							if btn.Clicked() {
+								v.extensionDispatch(act.Handler("onAction"))
 							}
 						}
 					})
@@ -1968,29 +2151,66 @@ func (v *View) extensionFeedback(c *ui.Context, tokens theme.Tokens) {
 		case "HUD":
 			ui.Overlay(c, func() {
 				ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, extensionNodeText(child, "title")).FontSize(15).FontWeight(600).
-						TextColor(tokens.Text).Padding(12, 18).Background(tokens.CardFill).
-						Border(1, tokens.Line2).Radius(10)
+					ui.Row(c).
+						MaxWidth(theme.HUDMaxWidth).
+						Padding(theme.SpaceXL, theme.SpaceXXL).
+						Gap(theme.SpaceMD).
+						AlignItems(ui.Center).
+						Radius(theme.DialogRadius).
+						Background(tokens.PopoverSurface).
+						Border(1, tokens.PopoverBorder).
+						Shadow(0, 14, 36, 0, tokens.PopoverShadow).
+						Children(func() {
+							ui.Icon(c, icons.Glyph("check-circle")).Size(16, 16).TextColor(tokens.Success)
+							ui.Text(c, extensionNodeText(child, "title")).FontSize(theme.PanelTitleFont).FontWeight(600).TextColor(tokens.Text)
+						})
 				})
 			})
 		case "Alert":
-			actions := make([]*extension.Node, 0, 2)
-			buttons := make([]string, 0, 2)
+			actions := make([]components.DialogAction, 0, 2)
+			tone := components.DialogToneNeutral
+			icon := icons.Glyph("puzzle")
+			var cancelHandler string
 			for _, action := range child.Children {
-				if action.Type == "Alert.Action" {
-					actions = append(actions, action)
-					buttons = append(buttons, extensionNodeText(action, "title"))
+				if action.Type != "Alert.Action" {
+					continue
 				}
+				act := action
+				style := strings.ToLower(act.TextProp("style"))
+				role := components.DialogRolePrimary
+				switch style {
+				case "cancel":
+					role = components.DialogRoleCancel
+					cancelHandler = act.Handler("onAction")
+				case "destructive":
+					role = components.DialogRoleDestructive
+					tone = components.DialogToneDanger
+					icon = icons.Glyph("alert-triangle")
+				}
+				actions = append(actions, components.DialogAction{
+					Label: extensionNodeText(act, "title"),
+					Role:  role,
+					OnClick: func() {
+						v.extensionDispatch(act.Handler("onAction"))
+					},
+				})
 			}
-			if len(buttons) == 0 {
+			if len(actions) == 0 {
 				continue
 			}
 			open := true
-			choice := ui.AlertDialog(c, &open, extensionNodeText(child, "title"),
-				extensionNodeText(child, "message"), buttons...)
-			if choice >= 0 && choice < len(actions) {
-				v.extensionDispatch(actions[choice].Handler("onAction"))
-			}
+			components.ActionDialog(c, tokens, &open, components.DialogSpec{
+				Icon:    icon,
+				Tone:    tone,
+				Title:   extensionNodeText(child, "title"),
+				Message: extensionNodeText(child, "message"),
+				Actions: actions,
+				OnDismiss: func() {
+					if cancelHandler != "" {
+						v.extensionDispatch(cancelHandler)
+					}
+				},
+			})
 		}
 	}
 }

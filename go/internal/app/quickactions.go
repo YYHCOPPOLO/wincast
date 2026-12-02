@@ -10,6 +10,8 @@ import (
 	aifeature "github.com/YYHCOPPOLO/wincast/go/internal/features/ai"
 	"github.com/YYHCOPPOLO/wincast/go/internal/features/quickactions"
 	"github.com/YYHCOPPOLO/wincast/go/internal/platform/windows"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -218,43 +220,87 @@ func (c *controller) renderQuickAction(ctx *ui.Context) {
 	ctx.OnShortcut(ui.Ctrl, ui.KeyC, c.copyQuickActionResult)
 	ctx.OnShortcut(ui.Ctrl, ui.KeyEnter, c.applyQuickActionResult)
 	snapshot := c.qa.Snapshot()
-	ui.Column(ctx).Fill().Padding(18, 20).Gap(12).Children(func() {
-		title := snapshot.Action.Title()
-		if snapshot.Running {
-			title = snapshot.Action.ProgressTitle()
-		}
-		ui.Text(ctx, title).FontSize(theme.SectionFont + 2).Bold().Role(ui.RoleHeading)
-		if snapshot.Failed {
-			ui.Text(ctx, c.text("操作未完成", "The action did not finish")).
-				FontSize(theme.TrailingFont).TextColor(tokens.Destructive).SingleLine()
-		}
-		ui.Scroll(ctx).Grow(1).TrackScroll(&c.qaScroll).Children(func() {
-			ui.Column(ctx).FillWidth().Padding(10, 12).Radius(theme.CardRadius).
-				Background(tokens.Page).Children(func() {
-				text := snapshot.Result
-				if snapshot.Failed {
-					text = c.aiErrorTextText(text)
-				}
-				if text == "" {
-					if snapshot.Running {
-						text = c.text("正在处理…", "Working…")
-					} else {
-						text = c.text("没有结果", "No result")
-					}
-				}
-				ui.Text(ctx, text).FontSize(theme.RowFont).TextColor(tokens.Text).Selectable()
-			})
+
+	ui.Column(ctx).Fill().Padding(theme.SpaceDialogInset, theme.SpaceXXL).Gap(theme.SpaceXL).
+		DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, tokens.PanelBorder, 8, 1)
+			p.Line(r.X+10, r.Y+1.5, r.X+r.W-10, r.Y+1.5, 1, tokens.PanelInnerHighlight)
+		}).Children(func() {
+		// Title row with action glyph + live streaming spinner.
+		ui.Row(ctx).FillWidth().Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+			components.SettingsTabIcon(ctx, icons.Glyph("wand"), tokens.Brand, 24)
+			title := snapshot.Action.Title()
+			if snapshot.Running {
+				title = snapshot.Action.ProgressTitle()
+			}
+			ui.Text(ctx, title).FontSize(theme.PanelTitleFont).FontWeight(600).
+				TextColor(tokens.Text).Grow(1).SingleLine().Role(ui.RoleHeading)
+			if snapshot.Running {
+				ui.Spinner(ctx).Size(15, 15)
+			}
 		})
-		ui.Row(ctx).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.Button(ctx, c.text("替换", "Replace")).Disabled(!snapshot.Accepted || snapshot.Canceled).Clicked() {
+
+		if snapshot.Failed {
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceSM, theme.SpaceXL).Gap(theme.SpaceSM).AlignItems(ui.Center).
+				Radius(theme.BarControlRadius).Background(tokens.DestructiveSoft).Children(func() {
+				ui.Icon(ctx, icons.Glyph("alert-triangle")).Size(14, 14).TextColor(tokens.Destructive)
+				ui.Text(ctx, c.text("操作未完成", "The action did not finish")).
+					FontSize(theme.TrailingFont).TextColor(tokens.Destructive).SingleLine()
+			})
+		}
+
+		// Translucent coordinated content card (no abrupt opaque Page rectangle).
+		ui.Scroll(ctx).Grow(1).FillWidth().TrackScroll(&c.qaScroll).
+			Radius(theme.CardRadius).Background(tokens.CardFill).Border(1, tokens.CardStroke).
+			Children(func() {
+				ui.Column(ctx).FillWidth().Padding(14, 16).Children(func() {
+					text := snapshot.Result
+					color := tokens.NoteText
+					if snapshot.Failed {
+						text = c.aiErrorTextText(text)
+						color = tokens.Destructive
+					}
+					if text == "" {
+						color = tokens.TextTertiary
+						if snapshot.Running {
+							text = c.text("正在生成结果…", "Generating response…")
+						} else {
+							text = c.text("没有结果", "No result")
+						}
+					}
+					ui.Text(ctx, text).FontSize(theme.RowFont).TextColor(color).Selectable()
+				})
+			})
+
+		// Footer: Primary Replace + Secondary Copy + crisp KeyCap hints.
+		ui.Row(ctx).FillWidth().Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+			replaceBtn := components.ModalActionButton(ctx, tokens, components.DialogAction{
+				Label:    c.text("替换选中", "Replace"),
+				Role:     components.DialogRolePrimary,
+				Disabled: !snapshot.Accepted || snapshot.Canceled,
+			}, false)
+			if replaceBtn.Clicked() {
 				c.applyQuickActionResult()
 			}
-			if ui.Button(ctx, c.text("复制", "Copy")).Disabled(!snapshot.Accepted).Clicked() {
+			copyBtn := components.ModalActionButton(ctx, tokens, components.DialogAction{
+				Label:    c.text("复制结果", "Copy"),
+				Role:     components.DialogRoleStandard,
+				Disabled: !snapshot.Accepted,
+			}, false)
+			if copyBtn.Clicked() {
 				c.copyQuickActionResult()
 			}
-			ui.Text(ctx, c.text("Esc 关闭  Ctrl+Enter 替换", "Esc Close  Ctrl+Enter Replace")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Grow(1).
-				TextAlign(ui.End).SingleLine()
+			ui.Spacer(ctx).Grow(1)
+			ui.Row(ctx).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+				ui.Row(ctx).Gap(theme.SpaceXS).AlignItems(ui.Center).Children(func() {
+					components.KeyCapChip(ctx, tokens, "Esc", components.KeyCapOutlined, components.KeyCapCompact)
+					ui.Text(ctx, c.text("关闭", "Close")).FontSize(theme.KeyCapFont).TextColor(tokens.TextTertiary)
+				})
+				ui.Row(ctx).Gap(theme.SpaceXS).AlignItems(ui.Center).Children(func() {
+					components.KeyCapShortcut(ctx, tokens, "Ctrl+Enter", components.KeyCapOutlined, components.KeyCapCompact)
+					ui.Text(ctx, c.text("替换", "Replace")).FontSize(theme.KeyCapFont).TextColor(tokens.TextTertiary)
+				})
+			})
 		})
 	})
 }

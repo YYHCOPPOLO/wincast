@@ -3,6 +3,8 @@
 // or disk state.
 package settings
 
+import "strings"
+
 // Tab is one page of the settings window. The order matches the original
 // application so muscle memory and screenshots stay comparable.
 type Tab uint8
@@ -238,6 +240,189 @@ func (t Tab) Title(zh bool) string {
 		return "About"
 	}
 	return ""
+}
+
+// Subtitle describes a settings page beneath its heading.
+func (t Tab) Subtitle(zh bool) string {
+	if zh {
+		switch t {
+		case General:
+			return "全局快捷键、外观主题、窗口行为与开机启动"
+		case Permissions:
+			return "查看 Wincast 所需的 Windows 系统权限与快捷入口"
+		case Applications:
+			return "管理已索引应用的收藏、显示状态与搜索别名"
+		case SystemSettings:
+			return "控制 Windows 系统设置入口的可见性与别名"
+		case SystemActions:
+			return "管理系统电源、音量与桌面操作的可见性与别名"
+		case Commands:
+			return "创建并管理自定义命令行动作与全局快捷键"
+		case Quicklinks:
+			return "配置支持动态占位符的网址与文件路径快捷入口"
+		case AI:
+			return "配置 AI 服务商连接、默认模型、系统提示词与对话保留策略"
+		case QuickActions:
+			return "配置针对选中文本的 AI 润色、翻译与摘要行为"
+		case FileSearch:
+			return "自定义本地文件搜索目录范围与忽略规则"
+		case Notes:
+			return "启用浮动笔记窗口并配置全局呼出快捷键"
+		case Snippets:
+			return "管理全局关键词展开文本片段与动态模板"
+		case WindowManagement:
+			return "自定义前台窗口分屏布局、间距与循环半屏行为"
+		case Clipboard:
+			return "管理剪贴板历史监听、保留周期与排除应用列表"
+		case Emoji:
+			return "设置默认 Emoji 肤色与快速打开快捷键"
+		case Calendar:
+			return "连接本地日历以查看即将开始的会议并一键入会"
+		case Extensions:
+			return "安装、配置并管理 Raycast 兼容扩展及其命令快捷键"
+		case Backup:
+			return "导出或导入 .wincast 备份、Raycast 数据与旧版配置"
+		case About:
+			return "版本信息、项目主页与支持选项"
+		}
+		return ""
+	}
+	switch t {
+	case General:
+		return "Global hotkeys, appearance, palette behavior, and startup"
+	case Permissions:
+		return "Windows permissions used by Wincast features"
+	case Applications:
+		return "Manage favorites, visibility, and aliases for indexed apps"
+	case SystemSettings:
+		return "Control launcher visibility and aliases for Windows Settings"
+	case SystemActions:
+		return "Manage power, volume, and desktop system actions"
+	case Commands:
+		return "Create custom shell commands and global command shortcuts"
+	case Quicklinks:
+		return "Configure reusable URLs and paths with dynamic placeholders"
+	case AI:
+		return "Configure API connections, default model, prompts, and history"
+	case QuickActions:
+		return "Configure AI rewrite, grammar, summary, and translation actions"
+	case FileSearch:
+		return "Customize local search directories and ignore patterns"
+	case Notes:
+		return "Enable the floating notes panel and manage its shortcut"
+	case Snippets:
+		return "Manage keyword-triggered text snippets and templates"
+	case WindowManagement:
+		return "Configure window tiling gaps, repeat cycling, and visibility"
+	case Clipboard:
+		return "Configure history capture, retention, and excluded apps"
+	case Emoji:
+		return "Choose default emoji skin tone and picker shortcut"
+	case Calendar:
+		return "Read local calendars for upcoming events and quick join"
+	case Extensions:
+		return "Install and configure Raycast-compatible extensions"
+	case Backup:
+		return "Export or restore .wincast backups, Raycast exports, and legacy data"
+	case About:
+		return "Version details, project links, and support"
+	}
+	return ""
+}
+
+// SearchHit represents one matched Settings page or item for sidebar search.
+type SearchHit struct {
+	Tab        Tab
+	Title      string
+	Breadcrumb string
+}
+
+type searchEntry struct {
+	tab      Tab
+	zhTitle  string
+	enTitle  string
+	keywords string
+}
+
+var searchCatalog = []searchEntry{
+	{General, "全局快捷键", "Global shortcut / Hotkey", "hotkey shortcut 快捷键 热键 alt space"},
+	{General, "外观与主题", "Appearance & Theme", "dark light system 主题 浅色 深色 外观"},
+	{General, "毛玻璃背景", "Glass background", "acrylic mica vibrancy blur 毛玻璃 透明 背景"},
+	{General, "界面语言", "Language", "chinese english 中文 英文 语言"},
+	{General, "紧凑模式", "Compact mode", "compact favorites 紧凑 收藏"},
+	{General, "开机启动与托盘", "Launch at login & Tray", "startup login tray 开机 启动 托盘"},
+	{General, "双击修饰键", "Double-tap modifier", "double tap ctrl alt shift 双击 修饰键"},
+	{General, "应用目录与排序", "App directories & Ranking", "directories ranking reset 目录 排序 重置"},
+	{Permissions, "系统权限", "Permissions", "uiautomation accessibility keyboard calendar 权限 辅助功能 钩子"},
+	{Applications, "应用程序列表", "Applications list", "apps favorites alias hide 应用 收藏 别名 隐藏"},
+	{SystemSettings, "Windows 系统设置", "Windows System Settings", "settings pane 系统设置"},
+	{SystemActions, "系统操作", "System Actions", "sleep restart shutdown volume trash 关机 重启 音量 回收站"},
+	{Commands, "自定义命令", "Custom Commands", "shell script terminal command 命令 终端 脚本"},
+	{Quicklinks, "快捷链接", "Quicklinks", "url link placeholder 链接 网址 占位符"},
+	{AI, "AI 模型与 API 连接", "AI Models & API Connections", "openai anthropic gemini openrouter key model 模型 密钥 提示词"},
+	{QuickActions, "AI 快捷操作", "AI Quick Actions", "grammar rewrite summarize translate 润色 翻译 摘要"},
+	{FileSearch, "文件搜索范围与忽略规则", "File Search scopes & ignores", "files folders scopes ignore 文件 搜索 目录 忽略"},
+	{Notes, "浮动笔记", "Floating Notes", "notes markdown 笔记"},
+	{Snippets, "文本片段展开", "Text Snippets", "snippets keyword expand 片段 关键词 展开"},
+	{WindowManagement, "窗口管理与间距", "Window Management & Gap", "window tile half gap 窗口 分屏 间距"},
+	{Clipboard, "剪贴板历史与排除应用", "Clipboard history & Exclusions", "clipboard retention exclude clear 剪贴板 保留 排除 清空"},
+	{Emoji, "表情与肤色", "Emoji & Skin tone", "emoji tone symbols 表情 肤色 符号"},
+	{Calendar, "日历与自动入会", "Calendar & Auto join", "calendar meeting zoom teams 日历 会议 入会"},
+	{Extensions, "扩展商店与管理", "Extensions & Store", "raycast extension store install 扩展 商店 安装 插件"},
+	{Backup, "导出导入与旧版迁移", "Backup, Raycast & Legacy migration", "export import backup raycast migrate snapshot 备份 导出 导入 迁移 快照"},
+	{About, "关于 Wincast", "About Wincast", "version github support 关于 版本 支持"},
+}
+
+// Search filters Settings tabs and key items against a free-text query.
+func Search(query string, zh bool) []SearchHit {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	terms := strings.Fields(q)
+	seen := make(map[Tab]bool, TabCount)
+	hits := make([]SearchHit, 0, 10)
+	matchesAll := func(haystack string) bool {
+		lower := strings.ToLower(haystack)
+		for _, term := range terms {
+			if !strings.Contains(lower, term) {
+				return false
+			}
+		}
+		return true
+	}
+	// First rank exact/title tab matches.
+	for _, tab := range AllTabs() {
+		hay := tab.Title(true) + " " + tab.Title(false) + " " + tab.Subtitle(true) + " " + tab.Subtitle(false)
+		if matchesAll(hay) {
+			seen[tab] = true
+			hits = append(hits, SearchHit{
+				Tab:        tab,
+				Title:      tab.Title(zh),
+				Breadcrumb: tab.Subtitle(zh),
+			})
+		}
+	}
+	// Then include sub-setting matches whose tab was not already listed.
+	for _, entry := range searchCatalog {
+		if seen[entry.tab] {
+			continue
+		}
+		hay := entry.zhTitle + " " + entry.enTitle + " " + entry.keywords
+		if matchesAll(hay) {
+			seen[entry.tab] = true
+			title := entry.enTitle
+			if zh {
+				title = entry.zhTitle
+			}
+			hits = append(hits, SearchHit{
+				Tab:        entry.tab,
+				Title:      title,
+				Breadcrumb: entry.tab.Title(zh),
+			})
+		}
+	}
+	return hits
 }
 
 // Permission is one Windows permission row. The original app never prompts at

@@ -3,8 +3,10 @@ package palette
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/YYHCOPPOLO/wincast/go/internal/domain"
 	domainai "github.com/YYHCOPPOLO/wincast/go/internal/domain/ai"
@@ -217,6 +219,7 @@ type View struct {
 	ExtensionChosen      int
 	ExtensionActions     bool
 	ExtensionActionAt    int
+	ExtensionActionQuery string
 	extensionList        ui.ListState
 	extensionDetail      ui.ScrollState
 	extensionForm        map[string]*extensionFieldState
@@ -268,15 +271,24 @@ func (v *View) Render(c *ui.Context) {
 	v.renderAlias(c, tokens)
 	v.renderVolume(c, tokens)
 	v.renderClipboardZoom(c, tokens)
-	ui.Column(c).Fill().Children(func() {
+	ui.Column(c).Fill().DrawOver(func(p *ui.Painter, r ui.Rect) {
+		// Windows 11 frameless Acrylic windows clip to an 8 DIP DWM corner;
+		// draw a crisp 1px outer rim and subtle top inner sheen so the panel
+		// reads cleanly over both bright white and dark wallpapers.
+		p.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, tokens.PanelBorder, 8, 1)
+		p.Line(r.X+10, r.Y+1.5, r.X+r.W-10, r.Y+1.5, 1, tokens.PanelInnerHighlight)
+	}).Children(func() {
 		if v.Draggable && v.Mode == ModeLauncher {
 			ui.Row(c).FillWidth().Height(theme.HeaderPadding).DragWindow()
 		}
+		// Header horizontal inset = SpaceMD*2 (16) + 26 icon slot + SpaceLG (10) = 52 DIP,
+		// matching the exact X origin of every ResultRow's title column.
 		ui.Row(c).Height(theme.HeaderHeight+2*theme.HeaderPadding).
-			Padding(theme.HeaderPadding, 20).Gap(12).AlignItems(ui.Center).Children(func() {
+			Padding(theme.HeaderPadding, theme.SpaceMD*2).Gap(theme.SpaceLG).AlignItems(ui.Center).Children(func() {
 			if v.Mode == ModeLauncher {
-				ui.Text(c, "\uE721").Font("Segoe Fluent Icons").FontSize(18).
-					TextColor(tokens.TextSecondary).Width(22).TextAlign(ui.Center)
+				ui.Row(c).Size(theme.ResultRowIcon, theme.ResultRowIcon).Center().Role(ui.RoleNone).Children(func() {
+					ui.Icon(c, icons.Glyph("search")).Size(18, 18).TextColor(tokens.TextSecondary)
+				})
 			} else {
 				v.backButton(c, tokens)
 			}
@@ -320,6 +332,9 @@ func (v *View) Render(c *ui.Context) {
 			if field.Changed() {
 				v.syncQuery(v.inputText.String())
 			}
+			if v.Mode == ModeLauncher {
+				v.launcherTabHint(c, tokens)
+			}
 			if v.Mode == ModeClipboard && v.Expanded {
 				v.clipboardFilterButton(c, tokens)
 			}
@@ -332,47 +347,68 @@ func (v *View) Render(c *ui.Context) {
 		})
 		if !v.Expanded {
 			if v.Mode == ModeLauncher && v.ShowFavoritesInCompact && len(v.CompactFavorites) > 0 {
-				v.compactFavorites(c)
+				v.compactFavorites(c, tokens)
 			}
 			return
 		}
-		components.Hairline(c, tokens)
-		switch v.Mode {
-		case ModeDictionary:
-			ui.Text(c, v.Text("词典", "Dictionary")).FontSize(theme.SectionFont).TextColor(tokens.TextSecondary).Padding(10, 18)
-			v.dictionaryBody(c, tokens)
-		case ModeClipboard:
-			v.clipboardBody(c, tokens)
-		case ModeCalculatorHistory:
-			v.calculatorHistoryBody(c, tokens)
-		case ModeEmoji:
-			v.emojiBody(c, tokens)
-		case ModeFileSearch:
-			v.fileSearchBody(c, tokens)
-		case ModeSchedule:
-			v.scheduleBody(c, tokens)
-		case ModeUninstall:
-			v.uninstallBody(c, tokens)
-		case ModeAI:
-			chat.Body(c, tokens, v.AIMessages, v.AINotice, v.AIThinking, v.AIStreaming, v.Chinese, &v.aiScroll)
-		case ModeAIHistory:
-			v.aiHistoryBody(c, tokens)
-		case ModeArguments:
-			v.argumentsBody(c, tokens)
-		case ModeExtension:
-			v.extensionBody(c, tokens)
-			v.extensionFeedback(c, tokens)
-		default:
-			v.applications(c, tokens)
-		}
-		components.Hairline(c, tokens)
+		// No hard horizontal hairlines separating header/footer from the list;
+		// EdgeFadeOverlay softly dissolves content approaching the floating bars.
+		components.EdgeFadeOverlay(c, tokens, c.Vibrancy(), func() {
+			switch v.Mode {
+			case ModeDictionary:
+				v.dictionaryBody(c, tokens)
+			case ModeClipboard:
+				v.clipboardBody(c, tokens)
+			case ModeCalculatorHistory:
+				v.calculatorHistoryBody(c, tokens)
+			case ModeEmoji:
+				v.emojiBody(c, tokens)
+			case ModeFileSearch:
+				v.fileSearchBody(c, tokens)
+			case ModeSchedule:
+				v.scheduleBody(c, tokens)
+			case ModeUninstall:
+				v.uninstallBody(c, tokens)
+			case ModeAI:
+				chat.Body(c, tokens, v.AIMessages, v.AINotice, v.AIThinking, v.AIStreaming, v.Chinese, &v.aiScroll, chat.BodyOptions{
+					ModelLabel: v.AIModelLabel,
+					OnCopy: func(text string) {
+						if v.callbacks.CopyText != nil {
+							v.callbacks.CopyText(text, false)
+						}
+					},
+				})
+			case ModeAIHistory:
+				v.aiHistoryBody(c, tokens)
+			case ModeArguments:
+				v.argumentsBody(c, tokens)
+			case ModeExtension:
+				v.extensionBody(c, tokens)
+				v.extensionFeedback(c, tokens)
+			default:
+				v.applications(c, tokens)
+			}
+		})
 		status := v.Status
 		if status == "" {
 			status = v.defaultStatus()
 		}
 		primary, primaryEnabled, primaryDanger := v.primaryAction()
-		components.Footer(c, tokens, status, v.footerHints(), primary, primaryEnabled,
-			primaryDanger, v.open, v.callbacks.AppMenu)
+		showActions := v.callbacks.Menu != nil
+		if v.Mode == ModeExtension {
+			showActions = len(v.extensionVisibleActions()) > 0
+		}
+		components.PaletteFooter(c, tokens, components.PaletteFooterOptions{
+			Status:         status,
+			PrimaryLabel:   primary,
+			PrimaryEnabled: primaryEnabled,
+			PrimaryDanger:  primaryDanger,
+			ActionsLabel:   v.Text("操作", "Actions"),
+			ShowActions:    showActions,
+			OnPrimary:      v.open,
+			OnActions:      v.extensionMenuRequest,
+			OnAppMenu:      v.callbacks.AppMenu,
+		})
 	})
 	if v.Mode == ModeExtension && v.ExtensionActions {
 		v.extensionActionsPanel(c, tokens)
@@ -490,124 +526,169 @@ func (v *View) primaryAction() (label string, enabled, danger bool) {
 	return v.Text("打开", "Open"), active, false
 }
 
-func (v *View) footerHints() string {
-	switch v.Mode {
-	case ModeClipboard:
-		return v.Text("Enter 粘回  Ctrl+C 复制  Ctrl+. 置顶  Ctrl+P 筛选", "Enter Paste  Ctrl+C Copy  Ctrl+. Pin  Ctrl+P Filter")
-	case ModeCalculatorHistory:
-		return v.Text("Enter 复制结果  Esc 返回", "Enter Copy  Esc Back")
-	case ModeEmoji:
-		return v.Text("Enter 粘回  Ctrl+T 肤色  Esc 返回", "Enter Paste  Ctrl+T Skin tone  Esc Back")
-	case ModeFileSearch:
-		return v.Text("Enter 打开  Ctrl+Shift+C 复制路径  Esc 返回", "Enter Open  Ctrl+Shift+C Copy path  Esc Back")
-	case ModeSchedule:
-		return v.Text("Enter 入会  Ctrl+Shift+C 复制链接  Esc 返回", "Enter Join  Ctrl+Shift+C Copy link  Esc Back")
-	case ModeUninstall:
-		return v.Text("Enter 卸载  Ctrl+Enter 选择  Ctrl+Shift+C 复制路径  Esc 返回", "Enter Uninstall  Ctrl+Enter Select  Ctrl+Shift+C Copy path  Esc Back")
-	case ModeAI:
-		if v.AIStreaming {
-			return v.Text("Enter 停止  Ctrl+N 新对话  Ctrl+K 操作", "Enter Stop  Ctrl+N New chat  Ctrl+K Actions")
-		}
-		return v.Text("Enter 发送  Ctrl+N 新对话  Ctrl+K 操作", "Enter Send  Ctrl+N New chat  Ctrl+K Actions")
-	case ModeAIHistory:
-		return v.Text("Enter 打开  Esc 返回", "Enter Open  Esc Back")
-	case ModeExtension:
-		return v.extensionHints()
-	case ModeDictionary:
-		return v.Text("Esc 返回", "Esc Back")
-	case ModeArguments:
-		return v.Text("Enter 确认  Backspace 上一步  Esc 取消", "Enter Confirm  Backspace Back  Esc Cancel")
-	default:
-		if v.CalcResult != nil {
-			return v.Text("Enter 复制答案  ↑↓ 选择", "Enter Copy answer  ↑↓ Select")
-		}
-		return v.launcherHints()
-	}
-}
-
-// launcherHints names the screen Tab reaches from the launcher and the
-// clipboard page's own shortcut. Clipboard history is not in the Tab ring, so
-// its summon has to be advertised here instead.
-func (v *View) launcherHints() string {
-	hints := make([]string, 0, 3)
+// launcherTabHint renders a quiet, clickable Tab destination hint on the right
+// edge of the launcher header — only when pressing Tab actually jumps there.
+func (v *View) launcherTabHint(c *ui.Context, tokens theme.Tokens) {
+	var icon *ui.SVG
+	var label string
 	switch {
-	case v.DictionaryAvailable && v.AIAvailable:
-		hints = append(hints, v.Text("Tab 词典 / AI", "Tab Dictionary / AI"))
-	case v.DictionaryAvailable:
-		hints = append(hints, v.Text("Tab 词典", "Tab Dictionary"))
-	case v.AIAvailable:
-		hints = append(hints, v.Text("Tab AI", "Tab AI"))
+	case strings.TrimSpace(v.Query) != "" && v.DictionaryAvailable:
+		icon = icons.Glyph("book")
+		label = v.Text("词典", "Dictionary")
+	case strings.TrimSpace(v.Query) == "" && v.AIAvailable:
+		icon = icons.Glyph("sparkles")
+		label = "Quick AI"
+	default:
+		return
 	}
-	if v.ClipboardShortcut != "" {
-		hints = append(hints, v.ClipboardShortcut+" "+v.Text("剪贴板", "Clipboard"))
+	btn := components.BarButton(c, tokens, components.BarButtonOptions{
+		Chrome:  components.BarButtonRounded,
+		Tooltip: label + " (Tab)",
+		Label:   label,
+	}, func() {
+		ui.Icon(c, icon).Size(13, 13).TextColor(tokens.TextTertiary)
+		ui.Text(c, label).FontSize(theme.TrailingFont).FontWeight(500).TextColor(tokens.TextSecondary).SingleLine()
+		components.KeyCapChip(c, tokens, "Tab", components.KeyCapOutlined, components.KeyCapCompact)
+	})
+	if btn.Clicked() {
+		v.tab(false)
 	}
-	hints = append(hints, "↑↓ "+v.Text("选择", "Select"))
-	return strings.Join(hints, "   ")
 }
 
 func (v *View) renderVolume(c *ui.Context, tokens theme.Tokens) {
 	if !v.VolumeOpen {
 		return
 	}
-	components.Dialog(c, &v.VolumeOpen, func() {
-		ui.Text(c, v.Text("设置音量", "Set volume")).FontSize(16).Bold().Role(ui.RoleHeading)
-		ui.Text(c, fmt.Sprintf("%.0f%%", v.VolumeValue*100)).FontSize(theme.SectionFont).TextColor(tokens.TextSecondary)
-		ui.Slider(c, &v.VolumeValue, 0, 1).Grow(1).Label(v.Text("音量", "Volume"))
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, v.Text("应用", "Apply")).Clicked() {
-				if v.callbacks.ApplyVolume != nil {
-					v.callbacks.ApplyVolume(v.VolumeValue)
-				}
-				v.VolumeOpen = false
+	components.ActionDialog(c, tokens, &v.VolumeOpen, components.DialogSpec{
+		Icon:    icons.Glyph("volume"),
+		Tone:    components.DialogToneNeutral,
+		Title:   v.Text("设置系统音量", "Set Volume"),
+		Message: v.Text("拖动滑块调整当前系统输出音量。", "Adjust the system output volume."),
+		Width:   theme.DialogCompactWidth,
+		Accessory: func() {
+			ui.Row(c).FillWidth().Gap(theme.SpaceLG).AlignItems(ui.Center).Children(func() {
+				ui.Slider(c, &v.VolumeValue, 0, 1).Grow(1).Label(v.Text("音量", "Volume"))
+				ui.Text(c, fmt.Sprintf("%.0f%%", v.VolumeValue*100)).
+					Font(theme.MonospaceFont).FontSize(theme.TrailingFont).FontWeight(600).
+					TextColor(tokens.TextSecondary).Width(theme.VolumeReadout).TextAlign(ui.End).SingleLine()
+			})
+		},
+		Actions: []components.DialogAction{
+			{
+				Label: v.Text("取消", "Cancel"),
+				Role:  components.DialogRoleCancel,
+				OnClick: func() {
+					v.VolumeOpen = false
+					if v.callbacks.CloseVolume != nil {
+						v.callbacks.CloseVolume()
+					}
+				},
+			},
+			{
+				Label: v.Text("应用", "Apply"),
+				Role:  components.DialogRolePrimary,
+				OnClick: func() {
+					if v.callbacks.ApplyVolume != nil {
+						v.callbacks.ApplyVolume(v.VolumeValue)
+					}
+					v.VolumeOpen = false
+				},
+			},
+		},
+		OnDismiss: func() {
+			if v.callbacks.CloseVolume != nil {
+				v.callbacks.CloseVolume()
 			}
-			if ui.Button(c, v.Text("取消", "Cancel")).Clicked() {
-				if v.callbacks.CloseVolume != nil {
-					v.callbacks.CloseVolume()
-				}
-				v.VolumeOpen = false
-			}
-		})
+		},
 	})
-	if !v.VolumeOpen && v.callbacks.CloseVolume != nil {
-		v.callbacks.CloseVolume()
-	}
 }
 
 func (v *View) renderAlias(c *ui.Context, tokens theme.Tokens) {
 	if !v.AliasOpen {
 		return
 	}
-	components.Dialog(c, &v.AliasOpen, func() {
-		ui.Text(c, v.Text("设置别名", "Set alias")).FontSize(16).Bold().Role(ui.RoleHeading)
-		ui.Text(c, v.AliasTarget.Name).FontSize(theme.SectionFont).TextColor(tokens.TextTertiary)
-		ui.TextInput(c, &v.AliasText).Bind(&v.aliasInput).Label(v.Text("别名", "Alias")).
-			Placeholder(v.Text("输入别名后保存", "Type an alias and save")).Grow(1)
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, v.Text("保存", "Save")).Clicked() {
+	components.ActionDialog(c, tokens, &v.AliasOpen, components.DialogSpec{
+		Icon:    icons.Glyph("edit"),
+		Tone:    components.DialogToneNeutral,
+		Title:   v.Text("设置别名", "Set Alias"),
+		Message: v.AliasTarget.Name,
+		Width:   theme.DialogWidth,
+		Accessory: func() {
+			ui.TextInput(c, &v.AliasText).Bind(&v.aliasInput).Label(v.Text("别名", "Alias")).
+				Placeholder(v.Text("输入简短别名后保存，留空则清除", "Type a short alias, or leave empty to clear")).
+				FillWidth().OnSubmit(func() {
 				if v.callbacks.SaveAlias != nil {
 					v.callbacks.SaveAlias(v.AliasTarget, v.AliasText)
 				}
 				v.AliasOpen = false
-			}
-			if ui.Button(c, v.Text("取消", "Cancel")).Clicked() {
-				v.AliasOpen = false
-			}
-		})
+			})
+		},
+		Actions: []components.DialogAction{
+			{
+				Label: v.Text("取消", "Cancel"),
+				Role:  components.DialogRoleCancel,
+				OnClick: func() {
+					v.AliasOpen = false
+				},
+			},
+			{
+				Label: v.Text("保存", "Save"),
+				Role:  components.DialogRolePrimary,
+				OnClick: func() {
+					if v.callbacks.SaveAlias != nil {
+						v.callbacks.SaveAlias(v.AliasTarget, v.AliasText)
+					}
+					v.AliasOpen = false
+				},
+			},
+		},
 	})
 }
 
 // compactFavorites pins the first favorite slots under the compact search
-// field, mirroring the original compact bar: one chip per ⌘1–⌘9 / Ctrl+1–9
-// slot, and a click launches that slot through the existing callback.
-func (v *View) compactFavorites(c *ui.Context) {
-	ui.Row(c).FillWidth().Padding(4, 18).Gap(6).Children(func() {
+// field as sleek icon chips with numbered KeyCap badges.
+func (v *View) compactFavorites(c *ui.Context, tokens theme.Tokens) {
+	ui.Row(c).FillWidth().Padding(theme.SpaceXS, theme.SpaceMD*2, theme.SpaceLG, theme.SpaceMD*2).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 		for index, app := range v.CompactFavorites {
 			if index >= 5 {
 				break
 			}
 			digit := byte('1' + index)
-			label := fmt.Sprintf("%d  %s", index+1, truncateLabel(app.Name, 12))
-			if ui.Button(c, label).Clicked() && v.callbacks.Favorite != nil {
+			entry := app
+			chip := ui.ButtonBase(c).
+				Height(30).
+				Padding(0, theme.SpaceMD).
+				Gap(theme.SpaceSM).
+				AlignItems(ui.Center).
+				Radius(theme.BarControlRadius).
+				Border(1, tokens.CardStroke).
+				Tooltip(entry.Name).
+				Label(entry.Name).
+				Cursor(ui.CursorPointer)
+			target := tokens.CardFill
+			if chip.Pressed() {
+				target = tokens.ControlPress
+			} else if chip.Hovered() {
+				target = tokens.ControlHover
+			}
+			chip.Background(chip.AnimateColor("cf-bg", target, theme.HoverAnim())).Children(func() {
+				vectorIcon := icons.ForEntry(entry)
+				var bitmap *ui.Bitmap
+				if vectorIcon == nil && v.callbacks.Icon != nil {
+					bitmap = v.callbacks.Icon(entry)
+				}
+				if vectorIcon != nil {
+					ui.Image(c, vectorIcon).Size(16, 16).Fit(ui.Contain).Role(ui.RoleNone)
+				} else if bitmap != nil {
+					ui.Image(c, bitmap).Size(16, 16).Fit(ui.Contain).Role(ui.RoleNone)
+				} else {
+					ui.Box(c).Size(16, 16).Radius(4).Background(tokens.IconPlaceholder).Role(ui.RoleNone)
+				}
+				ui.Text(c, truncateLabel(entry.Name, 12)).FontSize(theme.TrailingFont).FontWeight(500).
+					TextColor(tokens.Text).SingleLine()
+				components.KeyCapCompactChip(c, tokens, string([]byte{digit}))
+			})
+			if chip.Clicked() && v.callbacks.Favorite != nil {
 				v.callbacks.Favorite(digit)
 			}
 		}
@@ -622,65 +703,131 @@ func truncateLabel(text string, limit int) string {
 	return string(runes[:limit-1]) + "…"
 }
 
+func (v *View) launcherSectionTitle(app domain.Application) string {
+	if strings.TrimSpace(v.Query) != "" {
+		return v.Text("结果", "Results")
+	}
+	if v.favoriteDigit(app.ID) != 0 {
+		return v.Text("收藏", "Favorites")
+	}
+	switch app.Kind {
+	case domain.KindCommand, domain.KindQuickAction:
+		return v.Text("命令", "Commands")
+	case domain.KindSystemSettings:
+		return v.Text("系统设置", "System Settings")
+	case domain.KindSystemAction:
+		return v.Text("系统操作", "System Actions")
+	case domain.KindWindowCommand:
+		return v.Text("窗口管理", "Window Management")
+	case domain.KindQuicklink:
+		return v.Text("快捷链接", "Quicklinks")
+	case domain.KindSnippet:
+		return v.Text("片段", "Snippets")
+	case domain.KindExtension:
+		return v.Text("扩展", "Extensions")
+	default:
+		if v.ShowHidden {
+			return v.Text("应用程序（含隐藏）", "Applications (including hidden)")
+		}
+		return v.Text("应用程序", "Applications")
+	}
+}
+
+func (v *View) entryKindLabel(kind domain.Kind) string {
+	switch kind {
+	case domain.KindCommand:
+		return v.Text("命令", "Command")
+	case domain.KindQuickAction:
+		return v.Text("快捷操作", "Quick Action")
+	case domain.KindSystemSettings:
+		return v.Text("系统设置", "System Settings")
+	case domain.KindSystemAction:
+		return v.Text("系统操作", "System Action")
+	case domain.KindWindowCommand:
+		return v.Text("窗口", "Window")
+	case domain.KindQuicklink:
+		return v.Text("快捷链接", "Quicklink")
+	case domain.KindSnippet:
+		return v.Text("片段", "Snippet")
+	case domain.KindExtension:
+		return v.Text("扩展", "Extension")
+	default:
+		return v.Text("应用", "Application")
+	}
+}
+
 func (v *View) applications(c *ui.Context, tokens theme.Tokens) {
 	v.calcCard(c, tokens)
-	label := v.Text("应用程序", "Applications")
-	if v.ShowHidden {
-		label = v.Text("应用程序（含隐藏）", "Applications (including hidden)")
+	if len(v.Results) == 0 && v.CalcResult == nil {
+		title := v.Text("没有匹配的应用程序", "No matching applications")
+		subtitle := v.Text("尝试换一个关键词，或按 Tab 切换词典与 AI", "Try another search term, or press Tab for Dictionary / Quick AI")
+		if v.Loading {
+			title = v.Text("正在读取应用程序…", "Loading applications…")
+			subtitle = ""
+		}
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("search"),
+			Title:    title,
+			Subtitle: subtitle,
+		})
+		return
 	}
-	components.Section(c, tokens, label)
 	v.list.Selected = &v.Chosen
 	v.list.Label = func(i int) string { return v.Results[i].Name }
-	list := components.ResultList(c, tokens, &v.list, len(v.Results), func(i int) { v.row(c, i, tokens) }).Grow(1).Padding(0, 8).
+	list := components.ResultList(c, tokens, &v.list, len(v.Results), func(i int) {
+		section := v.launcherSectionTitle(v.Results[i])
+		showHeader := i == 0 || section != v.launcherSectionTitle(v.Results[i-1])
+		if showHeader {
+			ui.Column(c).FillWidth().Children(func() {
+				components.SectionHeader(c, tokens, section, i == 0)
+				v.row(c, i, tokens)
+			})
+			return
+		}
+		v.row(c, i, tokens)
+	}).Grow(1).Padding(0, theme.SpaceMD).
 		Label(v.Text("应用程序搜索结果", "Application search results"))
 	if list.Submitted() {
 		v.open()
 	}
-	if len(v.Results) == 0 {
-		message := v.Text("没有匹配的应用程序", "No matching applications")
-		if v.Loading {
-			message = v.Text("正在读取应用程序…", "Loading applications…")
-		}
-		ui.Text(c, message).TextColor(tokens.TextTertiary).Padding(20)
-	}
 }
 
 // calcCard mirrors the original CalculatorCard: expression and answer as two
-// equal columns around an arrow, each with its own pill, or one warning line
-// for an error. A click chooses the card; Enter still copies it.
+// equal columns around a crisp vector arrow, each with its own pill, framed by
+// subtle CardStroke with distinct selected vs hovered surfaces.
 func (v *View) calcCard(c *ui.Context, tokens theme.Tokens) {
 	if v.CalcResult == nil {
 		return
 	}
 	result := v.CalcResult
-	gap := float32(0)
-	if result.IsError() {
-		gap = theme.CalcColumnGap
-	}
+	selected := v.Chosen < 0
+	gap := float32(theme.SpaceMD)
 	ui.Row(c).FillWidth().Padding(theme.CalcCardGapY, theme.CalcCardInset).Children(func() {
 		card := ui.Row(c).FillWidth().
 			Padding(theme.CalcCardPaddingY, theme.CalcCardPaddingX).
-			Gap(gap).AlignItems(ui.Center).Radius(theme.CalcCardRadius)
-		fill := tokens.CardFill
+			Gap(gap).AlignItems(ui.Center).Radius(theme.CalcCardRadius).Cursor(ui.CursorPointer)
+		target := tokens.CardFill
+		border := tokens.CardStroke
 		switch {
-		case v.Chosen < 0:
-			fill = tokens.Selection
+		case selected:
+			target = tokens.Selection
+			border = tokens.Border
 		case card.Hovered():
-			fill = tokens.CardHover
+			target = tokens.CardHover
 		}
-		card.Background(fill).Cursor(ui.CursorPointer).Children(func() {
-			if result.IsError() {
-				ui.Text(c, "\uE7BA").Font("Segoe Fluent Icons").FontSize(theme.RowFont).
-					TextColor(tokens.TextSecondary).Shrink(0)
-				ui.Text(c, result.Display).FontSize(theme.RowFont).TextColor(tokens.TextSecondary).
-					SingleLine().Grow(1)
-				return
-			}
-			v.calcColumn(c, tokens, result.Expression, result.SourceBadge, 500)
-			ui.Text(c, "\uE72A").Font("Segoe Fluent Icons").FontSize(theme.CalcArrowFont).
-				TextColor(tokens.TextTertiary).Shrink(0)
-			v.calcColumn(c, tokens, result.Display, result.TargetBadge, 600)
-		})
+		card.Background(card.AnimateColor("calc-card", target, theme.HoverAnim())).
+			Border(1, border).
+			Children(func() {
+				if result.IsError() {
+					ui.Icon(c, icons.Glyph("alert-triangle")).Size(16, 16).TextColor(tokens.Amber)
+					ui.Text(c, result.Display).FontSize(theme.RowFont).TextColor(tokens.TextSecondary).
+						SingleLine().Grow(1)
+					return
+				}
+				v.calcColumn(c, tokens, result.Expression, result.SourceBadge, 500)
+				ui.Icon(c, icons.Glyph("arrow-right")).Size(16, 16).TextColor(tokens.TextTertiary)
+				v.calcColumn(c, tokens, result.Display, result.TargetBadge, 600)
+			})
 		if card.Clicked() {
 			v.choose(-1)
 		}
@@ -692,15 +839,15 @@ func (v *View) calcCard(c *ui.Context, tokens theme.Tokens) {
 func (v *View) calcColumn(c *ui.Context, tokens theme.Tokens, text, badge string, weight int) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(0, theme.CalcColumnPadding).
 		Gap(theme.CalcColumnGap).AlignItems(ui.Center).Children(func() {
-		ui.RichText(c, calcTextSpans(text, tokens)...).FontSize(theme.CalcResultFont).
+		ui.RichText(c, calcTextSpans(text, tokens)...).Font(theme.MonospaceFont).FontSize(theme.CalcResultFont).
 			FontWeight(weight).TextColor(tokens.Text).TextAlign(ui.Center).
 			SingleLine().FillWidth()
 		if badge == "" {
 			return
 		}
-		ui.Row(c).Padding(theme.CalcBadgePadY, theme.CalcBadgePadX).
+		ui.Row(c).Padding(theme.CalcBadgePadY, theme.CalcBadgePadX+2).
 			Radius(theme.CalcBadgeRadius).Background(tokens.ControlSurface).Children(func() {
-			ui.Text(c, badge).FontSize(theme.CalcBadgeFont).
+			ui.Text(c, badge).FontSize(theme.CalcBadgeFont).FontWeight(500).
 				TextColor(tokens.TextSecondary).SingleLine()
 		})
 	})
@@ -748,34 +895,61 @@ func calcConnector(word string, index int, words []string) bool {
 
 func (v *View) calculatorHistoryBody(c *ui.Context, tokens theme.Tokens) {
 	v.calcCard(c, tokens)
+	if len(v.CalcHistory) == 0 && v.CalcResult == nil {
+		title := v.Text("没有计算历史", "No calculator history")
+		subtitle := v.Text("在启动器中输入算式或单位换算即可自动记录", "Evaluate expressions or conversions in the launcher to build history")
+		if v.Query != "" {
+			title = v.Text("没有匹配的计算", "No matching calculations")
+			subtitle = ""
+		}
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("calculator"),
+			Title:    title,
+			Subtitle: subtitle,
+		})
+		return
+	}
 	v.calcHistoryList.Selected = &v.Chosen
 	v.calcHistoryList.Label = func(i int) string { return v.CalcHistory[i].Expression }
 	list := components.ResultList(c, tokens, &v.calcHistoryList, len(v.CalcHistory), func(i int) {
 		entry := v.CalcHistory[i]
-		components.ResultRow(c, tokens, components.Row{
-			Fallback: "=",
-			Title:    entry.Expression,
-			Subtitle: entry.Result,
-			Selected: i == v.Chosen,
-		})
-	}).Grow(1).Padding(0, 8).Label(v.Text("计算历史", "Calculator history"))
+		renderRow := func() {
+			components.ResultRow(c, tokens, components.Row{
+				GlyphIcon: icons.Glyph("calculator"),
+				Title:     entry.Expression,
+				Subtitle:  "= " + entry.Result,
+				Badge:     entry.Result,
+				Selected:  i == v.Chosen,
+			})
+		}
+		if i == 0 {
+			ui.Column(c).FillWidth().Children(func() {
+				components.SectionHeader(c, tokens, v.Text("最近计算", "Recent Calculations"), true)
+				renderRow()
+			})
+			return
+		}
+		renderRow()
+	}).Grow(1).Padding(0, theme.SpaceMD).Label(v.Text("计算历史", "Calculator history"))
 	if list.Submitted() {
 		v.open()
-	}
-	if len(v.CalcHistory) == 0 && v.CalcResult == nil {
-		message := v.Text("没有计算历史", "No calculator history")
-		if v.Query != "" {
-			message = v.Text("没有匹配的计算", "No matching calculations")
-		}
-		ui.Text(c, message).TextColor(tokens.TextTertiary).Padding(20)
 	}
 }
 
 func (v *View) emojiBody(c *ui.Context, tokens theme.Tokens) {
-	ui.Row(c).Padding(6, 18).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, v.Text("Emoji 与符号", "Emoji & Symbols")).FontSize(theme.SectionFont).
+	ui.Row(c).Padding(theme.SpaceXS, theme.SpaceMD*2).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, v.Text("Emoji 与符号", "Emoji & Symbols")).FontSize(theme.SectionFont).FontWeight(500).
 			TextColor(tokens.TextSecondary).Grow(1).Role(ui.RoleHeading)
-		ui.MenuButton(c, v.Text("肤色: ", "Skin: ")+v.EmojiTone.Label(), func(m *ui.Menu) {
+		toneBtn := components.BarButton(c, tokens, components.BarButtonOptions{
+			Chrome:  components.BarButtonRounded,
+			Tooltip: v.Text("切换肤色 (Ctrl+T)", "Skin tone (Ctrl+T)"),
+			Label:   v.Text("肤色", "Skin tone"),
+		}, func() {
+			ui.Icon(c, icons.Glyph("emoji")).Size(13, 13).TextColor(tokens.TextSecondary)
+			ui.Text(c, v.EmojiTone.Label()).FontSize(theme.TrailingFont).FontWeight(500).TextColor(tokens.TextSecondary).SingleLine()
+			ui.Icon(c, icons.Glyph("chevron-down")).Size(11, 11).TextColor(tokens.TextTertiary)
+		})
+		toneBtn.Menu(func(m *ui.Menu) {
 			for _, tone := range emoji.AllTones {
 				if m.Item(tone.Label()).Checked(v.EmojiTone == tone).Chosen() {
 					v.setEmojiTone(tone)
@@ -783,21 +957,30 @@ func (v *View) emojiBody(c *ui.Context, tokens theme.Tokens) {
 			}
 		})
 	})
+	if len(v.EmojiItems) == 0 {
+		title := v.Text("没有匹配的 Emoji", "No matching emoji")
+		if v.Query == "" {
+			title = v.Text("正在载入 Emoji…", "Loading emoji…")
+		}
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:  icons.Glyph("emoji"),
+			Title: title,
+		})
+		v.emojiReveal = false
+		return
+	}
 	ui.Scroll(c).Grow(1).TrackScroll(&v.emojiScroll).Children(func() {
-		ui.Column(c).FillWidth().Padding(8, 18).Gap(8).Children(func() {
-			if len(v.EmojiItems) == 0 {
-				message := v.Text("没有匹配的 Emoji", "No matching emoji")
-				if v.Query == "" {
-					message = v.Text("正在载入 Emoji…", "Loading emoji…")
+		ui.Column(c).FillWidth().Padding(theme.SpaceXS, theme.EmojiGridInset, theme.SpaceXL, theme.EmojiGridInset).Gap(theme.SpaceSM).Children(func() {
+			for secIdx, section := range emoji.Sections(v.EmojiItems) {
+				topPad := theme.EmojiSectionSpacing
+				if secIdx == 0 {
+					topPad = theme.SpaceXS
 				}
-				ui.Text(c, message).TextColor(tokens.TextTertiary).Padding(20)
-				return
-			}
-			for _, section := range emoji.Sections(v.EmojiItems) {
-				ui.Text(c, section.Group).FontSize(theme.SectionFont).TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
+				ui.Text(c, section.Group).FontSize(theme.SectionFont).FontWeight(500).
+					TextColor(tokens.TextSecondary).Padding(topPad, 0, theme.SpaceXS, 0).Role(ui.RoleHeading)
 				for start := section.Start; start < section.Start+section.Count; start += emoji.GridColumns {
 					end := min(start+emoji.GridColumns, section.Start+section.Count)
-					ui.Grid(c).FillWidth().Columns(emoji.GridColumns).Gap(6).Children(func() {
+					ui.Grid(c).FillWidth().Columns(emoji.GridColumns).Gap(theme.SpaceSM).Children(func() {
 						for index := start; index < end; index++ {
 							v.emojiCell(c, index, tokens)
 						}
@@ -810,26 +993,47 @@ func (v *View) emojiBody(c *ui.Context, tokens theme.Tokens) {
 			}
 		})
 	})
+	// Bottom selected Emoji name & category preview strip.
+	if v.EmojiChosen >= 0 && v.EmojiChosen < len(v.EmojiItems) {
+		sel := v.EmojiItems[v.EmojiChosen]
+		ui.Row(c).FillWidth().Padding(theme.SpaceSM, theme.SpaceMD*2).Gap(theme.SpaceMD).
+			AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(tokens.Line2).Children(func() {
+			ui.Text(c, sel.Glyph).FontSize(18).SingleLine()
+			ui.Text(c, sel.Name).FontSize(theme.TrailingFont).FontWeight(500).TextColor(tokens.Text).Grow(1).SingleLine()
+			if sel.Group != "" {
+				ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceSM).Radius(theme.KeyCapRadius).
+					Background(tokens.ControlSurface).Children(func() {
+					ui.Text(c, sel.Group).FontSize(theme.KeyCapFont).TextColor(tokens.TextSecondary).SingleLine()
+				})
+			}
+		})
+	}
 	v.emojiReveal = false
 }
 
 func (v *View) emojiCell(c *ui.Context, index int, tokens theme.Tokens) {
 	item := v.EmojiItems[index]
+	selected := index == v.EmojiChosen
 	cell := ui.Text(c, item.Glyph).FontSize(30).Height(emoji.CellDip).TextAlign(ui.Center).
-		Radius(12).Label(item.Name).Role(ui.RoleButton).
+		Radius(theme.EmojiCellRadius).Label(item.Name).Role(ui.RoleButton).Cursor(ui.CursorPointer).
 		OnClick(func() { v.choose(index) })
-	fill, border := tokens.EmojiCell, ui.Transparent
+	fill, outerBorder := tokens.EmojiCell, ui.Transparent
 	switch {
-	case index == v.EmojiChosen:
-		fill, border = tokens.Selection, tokens.EmojiSelected
+	case selected:
+		fill, outerBorder = tokens.Selection, tokens.EmojiSelected
 	case cell.Hovered():
-		fill, border = tokens.RowHover, tokens.EmojiHover
+		fill, outerBorder = tokens.RowHover, tokens.EmojiHover
 	}
-	cell.Background(fill)
-	if border.A > 0 {
-		cell.Border(2, border)
+	cell.Background(cell.AnimateColor("em-bg", fill, theme.HoverAnim()))
+	if outerBorder.A > 0 {
+		cell.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Stroke(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, outerBorder, theme.EmojiCellRadius, 2)
+			if selected {
+				p.Stroke(ui.Rect{X: r.X + 3, Y: r.Y + 3, W: r.W - 6, H: r.H - 6}, tokens.EmojiInnerBorder, theme.EmojiCellRadius-2, 1)
+			}
+		})
 	}
-	if v.emojiReveal && index == v.EmojiChosen {
+	if v.emojiReveal && selected {
 		sections := emoji.Sections(v.EmojiItems)
 		if len(sections) > 0 && index >= min(emoji.GridColumns, sections[0].Count) {
 			cell.ScrollIntoView()
@@ -838,81 +1042,159 @@ func (v *View) emojiCell(c *ui.Context, index int, tokens theme.Tokens) {
 }
 
 func (v *View) fileSearchBody(c *ui.Context, tokens theme.Tokens) {
-	ui.Row(c).Padding(6, 18).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, v.Text("文件与文件夹", "Files and folders")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Grow(1).Role(ui.RoleHeading)
+	if len(v.FileSearchItems) == 0 {
 		if v.FileSearchState == files.Searching {
-			ui.Text(c, v.Text("搜索中…", "Searching…")).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+			ui.Column(c).Grow(1).Fill().Center().Gap(theme.SpaceMD).Children(func() {
+				ui.Spinner(c).Size(18, 18)
+				ui.Text(c, v.Text("正在搜索文件…", "Searching files…")).
+					FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			})
+			return
 		}
-	})
+		title := v.Text("搜索文件和文件夹", "Search files and folders")
+		subtitle := v.Text("输入文件名关键字以快速定位本地文件", "Type a filename to locate files and folders on this PC")
+		switch {
+		case v.FileSearchState == files.Failed:
+			title = v.Text("文件搜索不可用", "File search is unavailable")
+			subtitle = v.FileSearchError
+		case strings.TrimSpace(v.Query) != "":
+			title = v.Text("没有找到文件", "No files found")
+			subtitle = v.Text("尝试缩短关键字或在设置中检查搜索目录", "Try a shorter term or check search scopes in Settings")
+		}
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("file-search"),
+			Title:    title,
+			Subtitle: subtitle,
+		})
+		return
+	}
 	v.fileSearchList.Selected = &v.Chosen
 	v.fileSearchList.Label = func(i int) string { return v.FileSearchItems[i].Name }
 	list := components.ResultList(c, tokens, &v.fileSearchList, len(v.FileSearchItems), func(i int) {
 		hit := v.FileSearchItems[i]
-		fallback := v.Text("文件", "FILE")
+		glyph := icons.Glyph("file")
+		kind := strings.ToUpper(strings.TrimPrefix(filepath.Ext(hit.Name), "."))
 		if hit.IsDirectory {
-			fallback = v.Text("目录", "DIR")
+			glyph = icons.Glyph("folder")
+			kind = v.Text("文件夹", "Folder")
 		}
-		components.ResultRow(c, tokens, components.Row{
-			Fallback: fallback, Title: hit.Name, Subtitle: hit.Parent, Selected: i == v.Chosen,
-		})
-	}).Grow(1).Padding(0, 8).Label(v.Text("文件搜索结果", "File search results"))
+		renderRow := func() {
+			components.ResultRow(c, tokens, components.Row{
+				GlyphIcon: glyph,
+				Title:     hit.Name,
+				Subtitle:  hit.Parent,
+				Trailing:  kind,
+				Selected:  i == v.Chosen,
+			})
+		}
+		if i == 0 {
+			ui.Column(c).FillWidth().Children(func() {
+				ui.Row(c).FillWidth().Padding(theme.SpaceXS, theme.SpaceMD, theme.SectionHeaderBottom, theme.SpaceMD).
+					Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, v.Text("文件与文件夹", "Files & Folders")).FontSize(theme.SectionFont).FontWeight(500).
+						TextColor(tokens.TextSecondary).Grow(1).Role(ui.RoleHeading)
+					if v.FileSearchState == files.Searching {
+						ui.Spinner(c).Size(12, 12)
+					}
+				})
+				renderRow()
+			})
+			return
+		}
+		renderRow()
+	}).Grow(1).Padding(0, theme.SpaceMD).Label(v.Text("文件搜索结果", "File search results"))
 	if list.Submitted() {
 		v.open()
 	}
-	if len(v.FileSearchItems) == 0 {
-		message := v.Text("没有找到文件", "No files found")
-		switch {
-		case v.Query == "":
-			message = v.Text("输入以搜索文件和文件夹", "Type to search files and folders")
-		case v.FileSearchState == files.Searching || v.FileSearchState == files.Idle:
-			message = v.Text("正在搜索文件…", "Searching files…")
-		case v.FileSearchState == files.Failed:
-			message = v.Text("文件搜索不可用", "File search is unavailable")
-		}
-		ui.Text(c, message).TextColor(tokens.TextTertiary).Padding(20)
+}
+
+func calendarAccentColor(id, name string) ui.Color {
+	palette := []ui.Color{
+		ui.Hex("#3b82f6"),
+		ui.Hex("#10b981"),
+		ui.Hex("#8b5cf6"),
+		ui.Hex("#f59e0b"),
+		ui.Hex("#ec4899"),
+		ui.Hex("#06b6d4"),
 	}
+	key := id
+	if key == "" {
+		key = name
+	}
+	var sum uint32
+	for i := 0; i < len(key); i++ {
+		sum = sum*31 + uint32(key[i])
+	}
+	return palette[int(sum)%len(palette)]
+}
+
+func formatMeetingRange(start, end int64, calName string) string {
+	s := time.Unix(start, 0).Format("15:04")
+	e := time.Unix(end, 0).Format("15:04")
+	span := s + " – " + e
+	if strings.TrimSpace(calName) != "" {
+		return span + " · " + calName
+	}
+	return span
 }
 
 func (v *View) scheduleBody(c *ui.Context, tokens theme.Tokens) {
-	ui.Row(c).Padding(6, 18).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, v.Text("日程", "Schedule")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Grow(1).Role(ui.RoleHeading)
+	if len(v.ScheduleItems) == 0 {
 		if v.ScheduleLoading {
-			ui.Text(c, v.Text("正在读取…", "Loading…")).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+			ui.Column(c).Grow(1).Fill().Center().Gap(theme.SpaceMD).Children(func() {
+				ui.Spinner(c).Size(18, 18)
+				ui.Text(c, v.Text("正在读取日历…", "Loading calendar…")).
+					FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			})
+			return
 		}
-	})
+		title := v.Text("没有即将开始的日程", "No upcoming events")
+		subtitle := v.Text("近期日历事件与会议链接会在此展示", "Upcoming meetings and join links appear here")
+		switch {
+		case v.ScheduleError != "":
+			title = v.Text("无法读取日程", "Calendar unavailable")
+			subtitle = v.ScheduleError
+		case strings.TrimSpace(v.Query) != "":
+			title = v.Text("没有匹配的日程", "No matching events")
+			subtitle = ""
+		}
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("calendar"),
+			Title:    title,
+			Subtitle: subtitle,
+		})
+		return
+	}
 	v.scheduleList.Selected = &v.Chosen
 	v.scheduleList.Label = func(i int) string { return v.ScheduleItems[i].Title }
 	list := components.ResultList(c, tokens, &v.scheduleList, len(v.ScheduleItems), func(i int) {
 		event := v.ScheduleItems[i]
-		fallback := event.CalendarName
-		if fallback == "" {
-			fallback = v.Text("日程", "CAL")
-		}
 		title := event.Title
 		if title == "" {
 			title = v.Text("(无标题)", "(Untitled)")
 		}
-		components.ResultRow(c, tokens, components.Row{
-			Fallback: fallback, Title: title, Trailing: v.scheduleCountdown(event.Start),
-			Selected: i == v.Chosen,
-		})
-	}).Grow(1).Padding(0, 8).Label(v.Text("日程列表", "Schedule"))
+		barColor := calendarAccentColor(event.CalendarID, event.CalendarName)
+		renderRow := func() {
+			components.ResultRow(c, tokens, components.Row{
+				GlyphIcon: icons.Glyph("calendar"),
+				AccentBar: barColor,
+				Title:     title,
+				Subtitle:  formatMeetingRange(event.Start, event.End, event.CalendarName),
+				Badge:     v.scheduleCountdown(event.Start),
+				Selected:  i == v.Chosen,
+			})
+		}
+		if i == 0 {
+			ui.Column(c).FillWidth().Children(func() {
+				components.SectionHeader(c, tokens, v.Text("即将开始的日程", "Upcoming Schedule"), true)
+				renderRow()
+			})
+			return
+		}
+		renderRow()
+	}).Grow(1).Padding(0, theme.SpaceMD).Label(v.Text("日程列表", "Schedule"))
 	if list.Submitted() {
 		v.open()
-	}
-	if len(v.ScheduleItems) == 0 {
-		message := v.Text("没有即将开始的日程", "No upcoming events")
-		switch {
-		case v.ScheduleError != "":
-			message = v.ScheduleError
-		case v.ScheduleLoading:
-			message = v.Text("正在读取日历…", "Loading calendar…")
-		case strings.TrimSpace(v.Query) != "":
-			message = v.Text("没有匹配的日程", "No matching events")
-		}
-		ui.Text(c, message).TextColor(tokens.TextTertiary).Padding(20)
 	}
 }
 
@@ -970,54 +1252,113 @@ func (v *View) filterSchedule(reset bool) {
 	}
 }
 
+func uninstallKindLabel(kind domainuninstall.Kind, zh bool) string {
+	switch kind {
+	case domainuninstall.KindInstall:
+		if zh {
+			return "安装目录"
+		}
+		return "Install"
+	case domainuninstall.KindAppData:
+		return "AppData"
+	case domainuninstall.KindLocalAppData:
+		return "LocalAppData"
+	case domainuninstall.KindProgramData:
+		return "ProgramData"
+	default:
+		return ""
+	}
+}
+
 func (v *View) uninstallBody(c *ui.Context, tokens theme.Tokens) {
-	ui.Row(c).Padding(6, 18).Gap(8).AlignItems(ui.Center).Children(func() {
-		label := v.Text("卸载", "Uninstall")
+	if len(v.UninstallItems) == 0 {
+		if v.UninstallLoading {
+			ui.Column(c).Grow(1).Fill().Center().Gap(theme.SpaceMD).Children(func() {
+				ui.Spinner(c).Size(18, 18)
+				ui.Text(c, v.Text("正在扫描应用文件…", "Scanning application files…")).
+					FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			})
+			return
+		}
+		title := v.Text("没有可卸载的项目", "Nothing to remove")
+		subtitle := ""
+		switch {
+		case v.UninstallError != "":
+			title = v.Text("扫描失败", "Scan failed")
+			subtitle = v.UninstallError
+		case strings.TrimSpace(v.Query) != "":
+			title = v.Text("没有匹配的项目", "No matching items")
+		}
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("trash"),
+			Title:    title,
+			Subtitle: subtitle,
+		})
+		return
+	}
+	selectedCount := domainuninstall.SelectedCount(v.UninstallAll)
+	ui.Row(c).Padding(theme.SpaceXS, theme.SpaceMD*2).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+		label := v.Text("卸载关联文件", "Uninstall")
 		if v.UninstallTarget != "" {
 			label += " · " + v.UninstallTarget
 		}
-		ui.Text(c, label).FontSize(theme.SectionFont).
+		ui.Text(c, label).FontSize(theme.SectionFont).FontWeight(500).
 			TextColor(tokens.TextSecondary).Grow(1).SingleLine().Role(ui.RoleHeading)
 		if v.UninstallLoading {
-			ui.Text(c, v.Text("正在扫描…", "Scanning…")).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+			ui.Spinner(c).Size(12, 12)
+		} else {
+			ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceMD).Radius(theme.BarButtonHeight / 2).
+				Background(tokens.DestructiveSoft).Children(func() {
+				ui.Text(c, fmt.Sprintf(v.Text("已选 %d / %d 项", "%d / %d selected"), selectedCount, len(v.UninstallAll))).
+					FontSize(theme.KeyCapFont).FontWeight(600).TextColor(tokens.Destructive).SingleLine()
+			})
 		}
 	})
 	v.uninstallList.Selected = &v.Chosen
 	v.uninstallList.Label = func(i int) string { return v.UninstallItems[i].Name }
 	list := components.ResultList(c, tokens, &v.uninstallList, len(v.UninstallItems), func(i int) {
 		item := v.UninstallItems[i]
-		row := ui.Row(c).Height(theme.RowHeight).Padding(6, 8).Gap(10).AlignItems(ui.Center).
-			Radius(theme.RowRadius)
-		fill := ui.Transparent
+		idx := i
+		reason := item.Error
+		if reason == "" {
+			reason = item.LockReason
+		}
+		// Center the 16pt checkbox inside the shared 26pt icon slot so the
+		// title column never jogs sideways relative to other palette modes.
+		row := ui.Row(c).Height(theme.RowHeight).Padding(theme.SpaceSM, theme.SpaceMD).Gap(theme.SpaceLG).
+			AlignItems(ui.Center).Radius(theme.RowRadius)
+		target := ui.Transparent
 		switch {
 		case i == v.Chosen:
-			fill = tokens.Selection
+			target = tokens.Selection
 		case row.Hovered():
-			fill = tokens.RowHover
+			target = tokens.RowHover
 		}
-		row.Background(fill).Children(func() {
-			box := ui.Box(c).Size(16, 16).Radius(4).Shrink(0)
-			if item.Removable {
-				box.Cursor(ui.CursorPointer)
-			}
-			if item.Selected {
-				box.Background(tokens.Accent).DrawOver(func(p *ui.Painter, r ui.Rect) {
-					var check ui.Path
-					check.MoveTo(r.X+r.W*0.20, r.Y+r.H*0.52).
-						LineTo(r.X+r.W*0.42, r.Y+r.H*0.74).
-						LineTo(r.X+r.W*0.80, r.Y+r.H*0.28)
-					p.StrokePath(&check, 1.8, tokens.AccentText)
-				})
-			} else {
-				border := tokens.Border.Mix(tokens.Text, 0.25)
-				if !item.Removable {
-					border = tokens.Line2
+		row.Background(row.AnimateColor("uninst-row", target, theme.HoverAnim())).Children(func() {
+			ui.Row(c).Size(theme.ResultRowIcon, theme.ResultRowIcon).Center().Children(func() {
+				box := ui.Box(c).Size(theme.CheckboxSize, theme.CheckboxSize).Radius(theme.RecorderKeyCapRadius).Shrink(0)
+				if item.Removable {
+					box.Cursor(ui.CursorPointer)
 				}
-				box.Background(tokens.ControlSurface).Border(1, border)
-			}
-			if item.Removable {
-				box.OnClick(func() { v.setUninstallSelected(i, !item.Selected) })
-			}
+				if item.Selected {
+					box.Background(tokens.Destructive).DrawOver(func(p *ui.Painter, r ui.Rect) {
+						var check ui.Path
+						check.MoveTo(r.X+r.W*0.20, r.Y+r.H*0.52).
+							LineTo(r.X+r.W*0.42, r.Y+r.H*0.74).
+							LineTo(r.X+r.W*0.80, r.Y+r.H*0.28)
+						p.StrokePath(&check, 1.8, ui.RGB(255, 255, 255))
+					})
+				} else {
+					border := tokens.Border
+					if !item.Removable {
+						border = tokens.Line2
+					}
+					box.Background(tokens.ControlSurface).Border(1, border)
+				}
+				if item.Removable {
+					box.OnClick(func() { v.setUninstallSelected(idx, !item.Selected) })
+				}
+			})
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
 				color := tokens.Text
 				if !item.Removable {
@@ -1026,34 +1367,26 @@ func (v *View) uninstallBody(c *ui.Context, tokens theme.Tokens) {
 				ui.Text(c, item.Name).FontSize(theme.RowFont).TextColor(color).SingleLine()
 				ui.Text(c, item.DisplayPath).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).SingleLine()
 			})
-			reason := item.Error
-			if reason == "" {
-				reason = item.LockReason
-			}
 			if reason != "" {
-				ui.Text(c, reason).FontSize(theme.KeyCapFont).TextColor(tokens.Destructive).SingleLine()
+				ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceSM).Radius(theme.KeyCapRadius).
+					Background(tokens.DestructiveSoft).Children(func() {
+					ui.Text(c, reason).FontSize(theme.KeyCapFont).FontWeight(500).TextColor(tokens.Destructive).SingleLine()
+				})
+			} else if kind := uninstallKindLabel(item.Kind, v.Chinese); kind != "" {
+				ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceSM).Radius(theme.KeyCapRadius).
+					Background(tokens.ControlSurface).Children(func() {
+					ui.Text(c, kind).FontSize(theme.KeyCapFont).TextColor(tokens.TextSecondary).SingleLine()
+				})
 			}
 		})
 		if row.RowDoubleClicked() {
-			v.setUninstallSelected(i, !item.Selected)
+			v.setUninstallSelected(idx, !item.Selected)
 		}
-	}).Grow(1).Padding(0, 8).Label(v.Text("卸载项目", "Uninstall items"))
+	}).Grow(1).Padding(0, theme.SpaceMD).Label(v.Text("卸载项目", "Uninstall items"))
 	if list.Submitted() {
 		if v.callbacks.ConfirmUninstall != nil {
 			v.callbacks.ConfirmUninstall()
 		}
-	}
-	if len(v.UninstallItems) == 0 {
-		message := v.Text("没有可卸载的项目", "Nothing to remove")
-		switch {
-		case v.UninstallError != "":
-			message = v.UninstallError
-		case v.UninstallLoading:
-			message = v.Text("正在查找应用文件…", "Finding application files…")
-		case strings.TrimSpace(v.Query) != "":
-			message = v.Text("没有匹配的项目", "No matching items")
-		}
-		ui.Text(c, message).TextColor(tokens.TextTertiary).Padding(20)
 	}
 }
 
@@ -1165,14 +1498,23 @@ func (v *View) row(c *ui.Context, i int, tokens theme.Tokens) {
 	if vectorIcon == nil {
 		bitmap = v.callbacks.Icon(application)
 	}
-	trailing := ""
-	if digits := v.favoriteDigit(application.ID); digits != 0 {
-		trailing = string([]byte{digits})
+	favDigit := v.favoriteDigit(application.ID)
+	trailing := v.entryKindLabel(application.Kind)
+	trailingKeys := ""
+	if favDigit != 0 {
+		trailingKeys = "Ctrl+" + string([]byte{favDigit})
 	}
 	components.ResultRow(c, tokens, components.Row{
-		Icon: bitmap, VectorIcon: vectorIcon, Fallback: v.entryFallback(application), Title: application.Name,
-		Symbol: extensionSymbolGlyph(application.IconSymbol), Tint: extensionTintColor(application.IconTint),
-		Trailing: trailing, TrailingKeycap: trailing != "", Selected: i == v.Chosen,
+		Icon:         bitmap,
+		VectorIcon:   vectorIcon,
+		IconLoading:  vectorIcon == nil && bitmap == nil && application.IconSymbol == "" && application.Kind == domain.KindApplication,
+		Fallback:     v.entryFallback(application),
+		Title:        application.Name,
+		Symbol:       extensionSymbolGlyph(application.IconSymbol),
+		Tint:         extensionTintColor(application.IconTint),
+		Trailing:     trailing,
+		TrailingKeys: trailingKeys,
+		Selected:     i == v.Chosen,
 	})
 }
 
@@ -2040,29 +2382,75 @@ func (v *View) filterAIHistory() {
 	}
 }
 
+func formatRelativeTime(unixSec int64, zh bool) string {
+	if unixSec <= 0 {
+		return ""
+	}
+	t := time.Unix(unixSec, 0)
+	now := time.Now()
+	diff := now.Sub(t)
+	switch {
+	case diff < time.Minute:
+		if zh {
+			return "刚刚"
+		}
+		return "Just now"
+	case diff < time.Hour:
+		m := int(diff.Minutes())
+		if zh {
+			return fmt.Sprintf("%d 分钟前", m)
+		}
+		return fmt.Sprintf("%dm ago", m)
+	case t.Year() == now.Year() && t.YearDay() == now.YearDay():
+		return t.Format("15:04")
+	default:
+		return t.Format("01-02")
+	}
+}
+
 func (v *View) aiHistoryBody(c *ui.Context, tokens theme.Tokens) {
-	ui.Row(c).Padding(6, 18).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, v.Text("对话历史", "Chat History")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Grow(1).Role(ui.RoleHeading)
-	})
+	if len(v.AIHistoryItems) == 0 {
+		title := v.Text("还没有对话", "No chats yet")
+		subtitle := v.Text("在 Quick AI 中发送消息后，对话记录会自动保存在这里", "Start a conversation in Quick AI to see chat history here")
+		if strings.TrimSpace(v.Query) != "" {
+			title = v.Text("没有匹配的对话", "No matching chats")
+			subtitle = ""
+		}
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("sparkles"),
+			Title:    title,
+			Subtitle: subtitle,
+		})
+		return
+	}
 	v.aiHistoryList.Selected = &v.AIHistoryChosen
 	v.aiHistoryList.Label = func(i int) string { return v.AIHistoryItems[i].Title }
 	list := components.ResultList(c, tokens, &v.aiHistoryList, len(v.AIHistoryItems), func(i int) {
 		item := v.AIHistoryItems[i]
-		components.ResultRow(c, tokens, components.Row{
-			Fallback: "AI", Title: item.Title, Subtitle: item.Preview,
-			Trailing: fmt.Sprintf("%d", item.MessageCount), Selected: i == v.AIHistoryChosen,
-		})
-	}).Grow(1).Padding(0, 8).Label(v.Text("对话历史", "Chat history"))
+		badge := fmt.Sprintf(v.Text("%d 条", "%d msgs"), item.MessageCount)
+		renderRow := func() {
+			components.ResultRow(c, tokens, components.Row{
+				GlyphIcon:  icons.Glyph("sparkles"),
+				Tint:       tokens.Brand.Alpha(0.16),
+				GlyphColor: tokens.Brand,
+				Title:      item.Title,
+				Subtitle:   item.Preview,
+				Badge:      badge,
+				Trailing:   formatRelativeTime(item.UpdatedAt, v.Chinese),
+				Selected:   i == v.AIHistoryChosen,
+			})
+		}
+		if i == 0 {
+			ui.Column(c).FillWidth().Children(func() {
+				components.SectionHeader(c, tokens, v.Text("对话历史", "Chat History"), true)
+				renderRow()
+			})
+			return
+		}
+		renderRow()
+	}).Grow(1).Padding(0, theme.SpaceMD).Label(v.Text("对话历史", "Chat history"))
 	if list.Submitted() {
 		v.open()
-	}
-	if len(v.AIHistoryItems) == 0 {
-		message := v.Text("还没有对话", "No chats yet")
-		if strings.TrimSpace(v.Query) != "" {
-			message = v.Text("没有匹配的对话", "No matching chats")
-		}
-		ui.Text(c, message).TextColor(tokens.TextTertiary).Padding(20)
 	}
 }
 
@@ -2184,31 +2572,27 @@ func (v *View) ToggleDictionary() {
 	v.Input.Focus()
 }
 
-// backButton is the header's return control on every non-launcher screen: a
-// quiet hover surface with a stroked arrow instead of a boxed text button.
+// backButton is the header's return control on every non-launcher screen:
+// centered in the exact 26x26 leading slot so the search field never shifts.
 func (v *View) backButton(c *ui.Context, tokens theme.Tokens) {
-	button := ui.ButtonBase(c).Size(22, 22).Radius(theme.ControlRadius).
+	button := ui.ButtonBase(c).Size(theme.ResultRowIcon, theme.ResultRowIcon).
+		Center().Radius(theme.BarControlRadius).
 		Tooltip(v.Text("返回 (Esc)", "Back (Esc)")).
 		Label(v.Text("返回", "Back")).
 		Cursor(ui.CursorPointer)
-	fill := ui.Transparent
+	target := ui.Transparent
 	switch {
 	case button.Pressed():
-		fill = tokens.Selection
+		target = tokens.ControlPress
 	case button.Hovered():
-		fill = tokens.RowHover
+		target = tokens.RowHover
 	}
 	color := tokens.TextSecondary
 	if button.Hovered() {
 		color = tokens.Text
 	}
-	button.Background(fill).Draw(func(p *ui.Painter, r ui.Rect) {
-		var head ui.Path
-		head.MoveTo(r.X+r.W*0.40, r.Y+r.H*0.30).
-			LineTo(r.X+r.W*0.24, r.Y+r.H*0.50).
-			LineTo(r.X+r.W*0.40, r.Y+r.H*0.70)
-		p.StrokePath(&head, 1.7, color)
-		p.Line(r.X+r.W*0.26, r.Y+r.H*0.50, r.X+r.W*0.76, r.Y+r.H*0.50, 1.7, color)
+	button.Background(button.AnimateColor("back-bg", target, theme.HoverAnim())).Children(func() {
+		ui.Icon(c, icons.Glyph("chevron-left")).Size(16, 16).TextColor(color)
 	})
 	if button.Clicked() {
 		v.back()
@@ -2232,34 +2616,19 @@ func (v *View) back() {
 	}
 }
 
-// clipboardFilterButton states the active type filter in the header and opens
-// the type menu. The filter is global to the history, so it stays out of the
-// per-entry action row.
+// clipboardFilterButton states the active type filter in the header using the
+// shared BarButton control and opens the type menu.
 func (v *View) clipboardFilterButton(c *ui.Context, tokens theme.Tokens) {
-	button := ui.ButtonBase(c).Height(28).Padding(3, 10).Gap(6).Radius(theme.ControlRadius).
-		Tooltip(v.Text("按类型筛选 (Ctrl+P)", "Filter by type (Ctrl+P)")).
-		Label(v.Text("筛选类型", "Filter type")).
-		Cursor(ui.CursorPointer)
-	fill := ui.Transparent
-	switch {
-	case button.Pressed():
-		fill = tokens.Selection
-	case button.Hovered():
-		fill = tokens.RowHover
-	}
-	color := tokens.TextSecondary
-	if button.Hovered() {
-		color = tokens.Text
-	}
-	button.Background(fill).TextColor(color).Children(func() {
-		ui.Text(c, clipboardFilterLabel(v.Chinese, v.ClipboardFilter)).FontSize(theme.TrailingFont).SingleLine()
-		ui.Box(c).Size(10, 10).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-			var chevron ui.Path
-			chevron.MoveTo(r.X+r.W*0.20, r.Y+r.H*0.38).
-				LineTo(r.X+r.W*0.50, r.Y+r.H*0.66).
-				LineTo(r.X+r.W*0.80, r.Y+r.H*0.38)
-			p.StrokePath(&chevron, 1.5, tokens.TextTertiary)
-		})
+	button := components.BarButton(c, tokens, components.BarButtonOptions{
+		Chrome:   components.BarButtonRounded,
+		Selected: v.ClipboardFilter != clipboard.FilterAll,
+		Tooltip:  v.Text("按类型筛选 (Ctrl+P)", "Filter by type (Ctrl+P)"),
+		Label:    v.Text("筛选类型", "Filter type"),
+	}, func() {
+		ui.Icon(c, icons.Glyph("filter")).Size(13, 13).TextColor(tokens.TextSecondary)
+		ui.Text(c, clipboardFilterLabel(v.Chinese, v.ClipboardFilter)).
+			FontSize(theme.BarFont).FontWeight(500).TextColor(tokens.TextSecondary).SingleLine()
+		ui.Icon(c, icons.Glyph("chevron-down")).Size(11, 11).TextColor(tokens.TextTertiary)
 	})
 	button.Menu(func(m *ui.Menu) {
 		for _, option := range clipboardFilterOptions {
@@ -2270,78 +2639,104 @@ func (v *View) clipboardFilterButton(c *ui.Context, tokens theme.Tokens) {
 	})
 }
 
-// aiModelButton shows the current default model and opens the controller's
-// model menu. The menu is native so it can carry every saved connection.
+// aiModelButton shows the current default model using the shared BarButton and
+// opens the controller's model menu.
 func (v *View) aiModelButton(c *ui.Context, tokens theme.Tokens) {
 	label := v.AIModelLabel
 	if label == "" {
 		label = v.Text("选择模型", "Choose model")
 	}
-	button := ui.ButtonBase(c).Height(28).Padding(3, 10).Gap(6).Radius(theme.ControlRadius).
-		MaxWidth(280).Tooltip(v.Text("选择 AI 模型", "Choose AI model")).
-		Label(v.Text("选择 AI 模型", "Choose AI model")).Cursor(ui.CursorPointer)
-	fill := ui.Transparent
-	switch {
-	case button.Pressed():
-		fill = tokens.Selection
-	case button.Hovered():
-		fill = tokens.RowHover
-	}
-	color := tokens.TextSecondary
-	if button.Hovered() {
-		color = tokens.Text
-	}
-	button.Background(fill).TextColor(color).Children(func() {
-		ui.Text(c, label).FontSize(theme.TrailingFont).SingleLine()
-		ui.Box(c).Size(10, 10).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-			var chevron ui.Path
-			chevron.MoveTo(r.X+r.W*0.20, r.Y+r.H*0.38).
-				LineTo(r.X+r.W*0.50, r.Y+r.H*0.66).
-				LineTo(r.X+r.W*0.80, r.Y+r.H*0.38)
-			p.StrokePath(&chevron, 1.5, tokens.TextTertiary)
-		})
+	button := components.BarButton(c, tokens, components.BarButtonOptions{
+		Chrome:  components.BarButtonRounded,
+		Tooltip: v.Text("选择 AI 模型", "Choose AI model"),
+		Label:   v.Text("选择 AI 模型", "Choose AI model"),
+	}, func() {
+		ui.Icon(c, icons.Glyph("sparkles")).Size(13, 13).TextColor(tokens.Brand)
+		ui.Text(c, truncateLabel(label, 28)).FontSize(theme.BarFont).FontWeight(500).
+			TextColor(tokens.TextSecondary).SingleLine()
+		ui.Icon(c, icons.Glyph("chevron-down")).Size(11, 11).TextColor(tokens.TextTertiary)
 	})
 	if button.Clicked() && v.callbacks.AIModelMenu != nil {
 		v.callbacks.AIModelMenu()
 	}
 }
 
-func (v *View) clipboardBody(c *ui.Context, tokens theme.Tokens) {
-	ui.Row(c).Padding(6, 18).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, v.Text("剪贴板历史", "Clipboard history")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Grow(1).Role(ui.RoleHeading)
-		if v.ClipboardChosen >= 0 && v.ClipboardChosen < len(v.ClipboardItems) {
-			label := v.Text("置顶", "Pin")
-			if v.ClipboardItems[v.ClipboardChosen].Pinned() {
-				label = v.Text("取消置顶", "Unpin")
-			}
-			if ui.Button(c, label).Clicked() {
-				v.pinSelectedClipboard()
-			}
+func clipboardBucketTitle(item clipboard.Item, now time.Time, zh bool) string {
+	if item.Pinned() {
+		if zh {
+			return "置顶"
 		}
-	})
+		return "Pinned"
+	}
+	t := time.Unix(item.CreatedAt, 0)
+	y1, m1, d1 := now.Date()
+	y2, m2, d2 := t.Date()
+	if y1 == y2 && m1 == m2 && d1 == d2 {
+		if zh {
+			return "今天"
+		}
+		return "Today"
+	}
+	yesterday := now.AddDate(0, 0, -1)
+	yy, ym, yd := yesterday.Date()
+	if yy == y2 && ym == m2 && yd == d2 {
+		if zh {
+			return "昨天"
+		}
+		return "Yesterday"
+	}
+	if zh {
+		return "更早"
+	}
+	return "Earlier"
+}
+
+func isClipboardLink(text string) bool {
+	s := strings.TrimSpace(text)
+	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
+}
+
+func (v *View) clipboardBody(c *ui.Context, tokens theme.Tokens) {
+	if len(v.ClipboardItems) == 0 {
+		title := clipboardEmptyLabel(v.Chinese, v.ClipboardFilter)
+		subtitle := v.Text("复制文本、链接或图片后会自动保存在这里", "Copied text, links, and images appear here automatically")
+		if !v.ClipboardAvailable {
+			title = v.Text("剪贴板存储不可用", "Clipboard storage unavailable")
+			subtitle = v.Text("已有历史记录已保留", "Existing history is preserved")
+		}
+		if v.ClipboardError != "" {
+			subtitle = v.ClipboardError
+		}
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("clipboard"),
+			Title:    title,
+			Subtitle: subtitle,
+		})
+		return
+	}
+	now := time.Now()
 	ui.Row(c).FillWidth().Grow(1).Children(func() {
-		ui.Column(c).Width(290).FillHeight().Children(func() {
+		ui.Column(c).Width(theme.ClipboardListWidth).FillHeight().Children(func() {
 			v.clipboardList.Selected = &v.ClipboardChosen
 			v.clipboardList.Label = func(i int) string { return clipboardRowTitle(v.ClipboardItems[i], v.Chinese) }
 			list := components.ResultList(c, tokens, &v.clipboardList, len(v.ClipboardItems), func(i int) {
+				bucket := clipboardBucketTitle(v.ClipboardItems[i], now, v.Chinese)
+				showHeader := i == 0 || bucket != clipboardBucketTitle(v.ClipboardItems[i-1], now, v.Chinese)
+				if showHeader {
+					ui.Column(c).FillWidth().Children(func() {
+						components.SectionHeader(c, tokens, bucket, i == 0)
+						v.clipboardRow(c, i, tokens)
+					})
+					return
+				}
 				v.clipboardRow(c, i, tokens)
-			}).Grow(1).Padding(0, 8).Label(v.Text("剪贴板历史", "Clipboard history"))
+			}).Grow(1).Padding(0, theme.SpaceMD).Label(v.Text("剪贴板历史", "Clipboard history"))
 			if list.Submitted() {
 				v.open()
 			}
-			if len(v.ClipboardItems) == 0 {
-				message := clipboardEmptyLabel(v.Chinese, v.ClipboardFilter)
-				if !v.ClipboardAvailable {
-					message = v.Text("剪贴板存储不可用，已有历史记录已保留", "Clipboard storage is unavailable; existing history is preserved")
-				}
-				if v.ClipboardError != "" {
-					message = v.ClipboardError
-				}
-				ui.Text(c, message).TextColor(tokens.TextTertiary).Padding(20)
-			}
 		})
-		ui.Box(c).Width(1).FillHeight().Background(tokens.Line)
+		// Deliberate single vertical hairline separating list from preview pane.
+		components.VerticalHairline(c, tokens)
 		v.clipboardPreviewBody(c, tokens)
 	})
 }
@@ -2353,52 +2748,116 @@ func (v *View) clipboardPreviewBody(c *ui.Context, tokens theme.Tokens) {
 		v.clipboardPreview.X, v.clipboardPreview.Y = 0, 0
 	}
 	if id == "" {
-		ui.Column(c).Grow(1).FillHeight().Padding(16, 18).Children(func() {
-			ui.Text(c, v.Text("选择一条记录查看完整内容", "Select an entry to preview its full contents")).
-				TextColor(tokens.TextTertiary).Role(ui.RoleStatus)
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:     icons.Glyph("clipboard"),
+			Title:    v.Text("未选择条目", "Nothing selected"),
+			Subtitle: v.Text("选择左侧一条记录以查看完整内容与元信息", "Select an entry on the left to inspect its full contents"),
 		})
 		return
 	}
 	item := v.ClipboardItems[v.ClipboardChosen]
-	if item.Kind == clipboard.KindImage {
-		v.clipboardImagePreview(c, tokens, item)
-		return
-	}
-	ui.Scroll(c).Grow(1).FillHeight().TrackScroll(&v.clipboardPreview).Children(func() {
-		ui.Column(c).FillWidth().Padding(16, 18).Gap(12).Children(func() {
-			ui.Text(c, item.Text).FillWidth().FontSize(theme.RowFont).TextColor(tokens.TextSecondary).Selectable()
-		})
+	var imgW, imgH int
+	ui.Column(c).Grow(1).FillHeight().Children(func() {
+		if item.Kind == clipboard.KindImage {
+			imgW, imgH = v.clipboardImagePreview(c, tokens, item)
+		} else {
+			ui.Scroll(c).Grow(1).FillWidth().TrackScroll(&v.clipboardPreview).Children(func() {
+				ui.Column(c).FillWidth().Padding(theme.SpaceXL, theme.SpaceXXL).Gap(theme.SpaceMD).Children(func() {
+					ui.Text(c, item.Text).FillWidth().FontSize(theme.RowFont).TextColor(tokens.NoteText).Selectable()
+				})
+			})
+		}
+		// Refined bottom metadata bar (kind, stats/dimensions, time, quick pin).
+		ui.Row(c).FillWidth().Padding(theme.SpaceMD, theme.SpaceXL).Gap(theme.SpaceLG).
+			AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(tokens.Line2).
+			Children(func() {
+				kindLabel := v.Text("纯文本", "Text")
+				if item.Kind == clipboard.KindImage {
+					kindLabel = v.Text("图片", "Image")
+				} else if isClipboardLink(item.Text) {
+					kindLabel = v.Text("链接", "Link")
+				}
+				ui.Row(c).Padding(theme.SpaceXXS, theme.SpaceSM).Radius(theme.KeyCapRadius).
+					Background(tokens.ControlSurface).Children(func() {
+					ui.Text(c, kindLabel).FontSize(theme.KeyCapFont).FontWeight(500).TextColor(tokens.TextSecondary).SingleLine()
+				})
+				if item.Kind == clipboard.KindImage {
+					if imgW > 0 && imgH > 0 {
+						ui.Text(c, fmt.Sprintf("%d × %d px", imgW, imgH)).
+							Font(theme.MonospaceFont).FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary).SingleLine()
+					}
+				} else {
+					chars := utf8.RuneCountInString(item.Text)
+					words := len(strings.Fields(item.Text))
+					stats := fmt.Sprintf(v.Text("%d 字符 · %d 词", "%d chars · %d words"), chars, words)
+					ui.Text(c, stats).FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary).SingleLine()
+				}
+				ui.Spacer(c).Grow(1)
+				if item.CreatedAt > 0 {
+					ui.Text(c, time.Unix(item.CreatedAt, 0).Format("01-02 15:04")).
+						Font(theme.MonospaceFont).FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary).SingleLine()
+				}
+				pinTip := v.Text("置顶 (Ctrl+.)", "Pin (Ctrl+.)")
+				if item.Pinned() {
+					pinTip = v.Text("取消置顶 (Ctrl+.)", "Unpin (Ctrl+.)")
+				}
+				pinBtn := components.BarButton(c, tokens, components.BarButtonOptions{
+					Chrome:   components.BarButtonRounded,
+					Selected: item.Pinned(),
+					Compact:  true,
+					Tooltip:  pinTip,
+					Label:    pinTip,
+				}, func() {
+					tint := tokens.TextTertiary
+					if item.Pinned() {
+						tint = tokens.PrimaryAction
+					}
+					ui.Icon(c, icons.Glyph("pin")).Size(13, 13).TextColor(tint)
+				})
+				if pinBtn.Clicked() {
+					v.pinSelectedClipboard()
+				}
+			})
 	})
 }
 
-// clipboardImagePreview gives the image the whole preview pane, as the
-// original's ClipboardPreview does with scaledToFit. A click opens the same
-// bitmap over the panel; the modal keeps the image's aspect ratio.
-func (v *View) clipboardImagePreview(c *ui.Context, tokens theme.Tokens, item clipboard.Item) {
-	ui.Column(c).Grow(1).FillHeight().Padding(12).Children(func() {
+// clipboardImagePreview gives the image the preview stage with rounded corners
+// and click-to-zoom, returning its loaded pixel dimensions for the metadata bar.
+func (v *View) clipboardImagePreview(c *ui.Context, tokens theme.Tokens, item clipboard.Item) (int, int) {
+	var w, h int
+	ui.Column(c).Grow(1).FillWidth().Padding(theme.SpaceXL).Center().Children(func() {
 		var bitmap *ui.Bitmap
 		loading := false
 		if v.callbacks.ClipboardImage != nil {
 			bitmap, loading = v.callbacks.ClipboardImage(item)
 		}
 		if bitmap != nil {
+			w, h = bitmap.Size()
 			ui.Image(c, bitmap).FillWidth().Grow(1).Fit(ui.Contain).
 				Radius(theme.CardRadius).Cursor(ui.CursorPointer).
+				Tooltip(v.Text("点击放大预览", "Click to zoom")).
 				Label(v.Text("剪贴板图片预览", "Clipboard image preview")).
 				OnClick(func() { v.ClipboardZoomOpen = true })
 			return
 		}
-		message := v.Text("无法加载图片预览", "Image preview unavailable")
 		if loading {
-			message = v.Text("正在加载图片预览…", "Loading image preview…")
+			ui.Column(c).Center().Gap(theme.SpaceMD).Children(func() {
+				ui.Spinner(c).Size(18, 18)
+				ui.Text(c, v.Text("正在加载图片预览…", "Loading image preview…")).
+					FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Role(ui.RoleStatus)
+			})
+			return
 		}
-		ui.Text(c, message).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Role(ui.RoleStatus)
+		components.EmptyState(c, tokens, components.EmptyStateOptions{
+			Icon:  icons.Glyph("image"),
+			Title: v.Text("无法加载图片预览", "Image preview unavailable"),
+		})
 	})
+	return w, h
 }
 
-// renderClipboardZoom shows the selected image over the panel. The original
-// has no zoom affordance; this is a Windows adaptation of its preview, so the
-// same image can be inspected without leaving the clipboard screen.
+// renderClipboardZoom presents the enlarged clipboard image inside an elevated
+// DialogBase modal with dimmed backdrop and a quiet Esc close hint.
 func (v *View) renderClipboardZoom(c *ui.Context, tokens theme.Tokens) {
 	if !v.ClipboardZoomOpen || v.Mode != ModeClipboard {
 		return
@@ -2418,37 +2877,67 @@ func (v *View) renderClipboardZoom(c *ui.Context, tokens theme.Tokens) {
 	if v.callbacks.ClipboardImage != nil {
 		bitmap, loading = v.callbacks.ClipboardImage(item)
 	}
-	ui.Modal(c, &v.ClipboardZoomOpen, func() {
-		if bitmap != nil {
-			ui.Image(c, bitmap).Size(theme.PanelWidth-100, theme.PanelHeight-140).
-				Fit(ui.Contain).Label(v.Text("剪贴板图片预览", "Clipboard image preview"))
-			return
-		}
-		message := v.Text("无法加载图片预览", "Image preview unavailable")
-		if loading {
-			message = v.Text("正在加载图片预览…", "Loading image preview…")
-		}
-		ui.Text(c, message).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).Role(ui.RoleStatus)
+	ui.DialogBase(c, &v.ClipboardZoomOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(tokens.DialogDimming)
+		panel.Padding(theme.SpaceXL).
+			Radius(theme.DialogRadius).
+			Background(tokens.PopoverSurface).
+			Border(1, tokens.PopoverBorder).
+			Shadow(0, 18, 44, 0, tokens.PopoverShadow).
+			Children(func() {
+				ui.Column(c).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+					if bitmap != nil {
+						w, h := bitmap.Size()
+						ui.Image(c, bitmap).Size(theme.PanelWidth-120, theme.PanelHeight-160).
+							Fit(ui.Contain).Radius(theme.CardRadius).
+							Label(v.Text("剪贴板图片预览", "Clipboard image preview"))
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceMD).Children(func() {
+							ui.Text(c, fmt.Sprintf("%d × %d px", w, h)).
+								Font(theme.MonospaceFont).FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary)
+							ui.Spacer(c).Grow(1)
+							components.KeyCapChip(c, tokens, "Esc", components.KeyCapOutlined, components.KeyCapCompact)
+							ui.Text(c, v.Text("关闭", "Close")).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary)
+						})
+						return
+					}
+					if loading {
+						ui.Spinner(c).Size(18, 18)
+					} else {
+						ui.Text(c, v.Text("无法加载图片预览", "Image preview unavailable")).
+							FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+					}
+				})
+			})
 	})
 }
 
 func (v *View) clipboardRow(c *ui.Context, i int, tokens theme.Tokens) {
 	item := v.ClipboardItems[i]
-	trailing := ""
-	if item.Pinned() {
-		trailing = v.Text("置顶", "Pinned")
-	}
 	var thumbnail *ui.Bitmap
-	if item.Kind == clipboard.KindImage && v.callbacks.ClipboardThumbnail != nil {
-		thumbnail, _ = v.callbacks.ClipboardThumbnail(item)
+	var glyph *ui.SVG
+	if item.Kind == clipboard.KindImage {
+		if v.callbacks.ClipboardThumbnail != nil {
+			thumbnail, _ = v.callbacks.ClipboardThumbnail(item)
+		}
+		if thumbnail == nil {
+			glyph = icons.Glyph("image")
+		}
+	} else if isClipboardLink(item.Text) {
+		glyph = icons.Glyph("link")
+	} else {
+		glyph = icons.Glyph("file-text")
+	}
+	badge := ""
+	if item.Pinned() {
+		badge = v.Text("置顶", "Pin")
 	}
 	components.ResultRow(c, tokens, components.Row{
 		Icon:       thumbnail,
-		IconRadius: theme.KeyCapRadius,
+		GlyphIcon:  glyph,
+		IconRadius: theme.ThumbnailRadius,
 		IconFit:    ui.Cover,
-		Fallback:   clipboardRowFallback(item, v.Chinese),
 		Title:      clipboardRowTitle(item, v.Chinese),
-		Trailing:   trailing,
+		Badge:      badge,
 		Selected:   i == v.ClipboardChosen,
 	})
 }

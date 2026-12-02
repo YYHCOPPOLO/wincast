@@ -19,6 +19,7 @@ import (
 	"github.com/YYHCOPPOLO/wincast/go/internal/platform/windows"
 	"github.com/YYHCOPPOLO/wincast/go/internal/storage"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -32,20 +33,21 @@ func appVersion() string {
 }
 
 func (c *controller) renderBackup(ctx *ui.Context, tokens theme.Tokens, zh bool) {
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, c.text("备份", "Backup")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
-		ui.Text(ctx, c.text("一个 .wincast 文件可包含以下类别；API 密钥、AI 对话与缓存永不进入备份。",
-			"A single .wincast file can carry the categories below; API keys, AI chats and caches never travel.")).
-			FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-		c.backupCategoryRow(ctx, tokens, c.text("设置与快捷键", "Settings & shortcuts"), &c.backupSettings)
-		c.backupCategoryRow(ctx, tokens, c.text("剪贴板历史", "Clipboard history"), &c.backupClipboard)
-		c.backupCategoryRow(ctx, tokens, c.text("片段", "Snippets"), &c.backupSnippets)
-		c.backupCategoryRow(ctx, tokens, c.text("笔记", "Notes"), &c.backupNotes)
-		c.backupCategoryRow(ctx, tokens, c.text("启动器学习", "Launcher learning"), &c.backupLearning)
-		ui.Row(ctx).Gap(8).Children(func() {
-			export := ui.Button(ctx, c.text("导出…", "Export…"))
-			importButton := ui.Button(ctx, c.text("导入…", "Import…"))
+	components.SettingsCard(ctx, tokens, c.text("Wincast 备份 (.wincast)", "Wincast Backup (.wincast)"), func() {
+		ui.Row(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+			ui.Icon(ctx, icons.Glyph("archive")).Size(14, 14).TextColor(tokens.TextSecondary)
+			ui.Text(ctx, c.text("API 密钥、AI 对话与临时缓存永不进入备份文件。",
+				"API keys, AI chats, and caches are never included in backup archives.")).
+				FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary).Grow(1)
+		})
+		c.backupCategoryRow(ctx, tokens, c.text("设置与快捷键", "Settings & shortcuts"), c.text("通用偏好、全局热键与功能配置", "Preferences, hotkeys, and feature toggles"), &c.backupSettings)
+		c.backupCategoryRow(ctx, tokens, c.text("剪贴板历史", "Clipboard history"), c.text("文本、置顶项与剪贴板图片", "Saved text clips, pins, and images"), &c.backupClipboard)
+		c.backupCategoryRow(ctx, tokens, c.text("文本片段", "Snippets"), c.text("Markdown 片段与关键词配置", "Markdown snippets and keyword triggers"), &c.backupSnippets)
+		c.backupCategoryRow(ctx, tokens, c.text("浮动笔记", "Notes"), c.text("本地全部 Markdown 笔记文件", "All local Markdown notes"), &c.backupNotes)
+		c.backupCategoryRow(ctx, tokens, c.text("启动器学习数据", "Launcher learning"), c.text("排序偏好、Emoji 肤色与计算历史", "Ranking history, emoji tone, and calc history"), &c.backupLearning)
+		ui.Row(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+			export := ui.PrimaryButton(ctx, c.text("导出备份…", "Export Backup…"))
+			importButton := ui.Button(ctx, c.text("导入备份…", "Import Backup…"))
 			if c.backupBusy {
 				export.Disabled(true)
 				importButton.Disabled(true)
@@ -56,38 +58,43 @@ func (c *controller) renderBackup(ctx *ui.Context, tokens theme.Tokens, zh bool)
 			if importButton.Clicked() {
 				c.importBackup()
 			}
+			if c.backupStatus != "" {
+				ui.Text(ctx, c.backupStatus).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary).Grow(1).SingleLine()
+			}
 		})
-		if c.backupStatus != "" {
-			ui.Text(ctx, c.backupStatus).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).SingleLine()
-		}
 	})
 
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, c.text("从 Raycast 导入", "Import from Raycast")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
-		components.FormRow(ctx, tokens, c.text("密码", "Passphrase"), func() {
-			ui.Row(ctx).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(ctx, &c.raycastPassphrase).Grow(1).Password().
-					Label(c.text("Raycast 导出的密码", "Raycast export passphrase"))
-				button := ui.Button(ctx, c.text("选择文件并导入", "Choose file and import"))
-				if c.backupBusy {
-					button.Disabled(true)
-				}
-				if button.Clicked() {
-					c.importRaycast()
-				}
-			})
+	components.SettingsCard(ctx, tokens, c.text("从 Raycast 导入", "Import from Raycast"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("Raycast 导出密码", "Raycast export passphrase"),
+			Subtitle: c.text("导入加密的 .rayconfig 文件中的设置与片段", "Decrypt and import settings and snippets from a .rayconfig archive"),
+		}, func() {
+			ui.TextInput(ctx, &c.raycastPassphrase).Width(180).Password().
+				Placeholder(c.text("如有密码请填写", "Optional passphrase")).
+				Label(c.text("Raycast 导出的密码", "Raycast export passphrase"))
+			button := ui.Button(ctx, c.text("选择文件并导入", "Import…"))
+			if c.backupBusy {
+				button.Disabled(true)
+			}
+			if button.Clicked() {
+				c.importRaycast()
+			}
 		})
 		if c.raycastStatus != "" {
-			ui.Text(ctx, c.raycastStatus).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).SingleLine()
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceSM, 16).Children(func() {
+				ui.Text(ctx, c.raycastStatus).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary)
+			})
 		}
 	})
 
 	c.renderMigrationCard(ctx, tokens, zh)
 }
 
-func (c *controller) backupCategoryRow(ctx *ui.Context, tokens theme.Tokens, label string, value *bool) {
-	components.FormRow(ctx, tokens, label, func() {
+func (c *controller) backupCategoryRow(ctx *ui.Context, tokens theme.Tokens, label, subtitle string, value *bool) {
+	components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+		Title:    label,
+		Subtitle: subtitle,
+	}, func() {
 		ui.Switch(ctx, value).Label(label)
 	})
 }

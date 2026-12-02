@@ -190,6 +190,7 @@ type controller struct {
 	hotkeyOwned                  string
 	commandHotkeys               map[string]string
 	commandShortcutRecording     string
+	settingsSidebarQuery         string
 	shortcutHooks                []func()
 	customDirsDraft              string
 	compactMode                  bool
@@ -616,7 +617,9 @@ func (c *controller) scan() {
 		if c.ctx.Err() != nil {
 			return
 		}
-		custom := c.scanCustomApplications(directories)
+		// Start-menu enumeration misses shortcuts that live only on the
+		// Desktop, so the Desktop folders join the scan as built-in directories.
+		custom := c.scanCustomApplications(launcher.MergeDirectories(directories, windows.DesktopDirectories()))
 		c.panel.Update(func() {
 			if c.closing {
 				return

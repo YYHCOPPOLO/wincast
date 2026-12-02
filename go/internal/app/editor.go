@@ -138,7 +138,7 @@ func (c *controller) noteSearch(query string) []notesui.Row {
 	filtered := notesfeature.Filter(c.editorSummaries(), query)
 	rows := make([]notesui.Row, len(filtered))
 	for index, summary := range filtered {
-		rows[index] = notesui.Row{ID: summary.ID, Title: summary.Title}
+		rows[index] = notesui.Row{ID: summary.ID, Title: summary.Title, Modified: summary.Modified}
 	}
 	return rows
 }

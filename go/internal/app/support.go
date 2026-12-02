@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/YYHCOPPOLO/wincast/go/internal/brand"
 	"github.com/YYHCOPPOLO/wincast/go/internal/storage"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -141,21 +143,51 @@ func (c *controller) supportView(ctx *ui.Context) {
 	tokens := theme.ForContext(ctx)
 	ctx.SetTheme(tokens.Theme())
 	defer ctx.Root().Background(tokens.PageBackground(ctx.Vibrancy()))
-	ui.Column(ctx).Fill().Padding(32).Gap(14).Justify(ui.Center).Children(func() {
-		ui.Text(ctx, c.text("支持 Wincast", "Support Wincast")).FontSize(24).Bold().Role(ui.RoleHeading)
-		ui.Text(ctx, c.text("一个小启动器。你的支持让它保持独立。", "A small launcher. Support keeps it independent.")).
-			FontSize(theme.SectionFont).TextColor(tokens.TextSecondary)
-		if ui.PrimaryButton(ctx, c.text("在 GitHub 支持", "Support on GitHub")).Clicked() {
-			if err := openExternalURL(supportCheckoutURL); err != nil {
-				log.Printf("support link failed: %v", err)
+
+	ui.Column(ctx).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+		p.FillGradient(
+			ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 130},
+			ui.LinearGradient{Angle: 180, From: tokens.Sheen, To: tokens.Sheen.Alpha(0)},
+			0,
+		)
+	}).Padding(26, 30).Gap(16).Justify(ui.Center).Children(func() {
+		ui.Column(ctx).FillWidth().AlignItems(ui.Center).Gap(theme.SpaceMD).Children(func() {
+			ui.Image(ctx, brand.IconBitmap()).Size(48, 48).Radius(12).Role(ui.RoleNone)
+			ui.Text(ctx, c.text("支持 Wincast", "Support Wincast")).FontSize(20).FontWeight(700).
+				TextColor(tokens.Text).Role(ui.RoleHeading)
+			ui.Text(ctx, c.text("一个小巧纯粹的原生启动器，你的支持让它保持独立与持续迭代。",
+				"A small native launcher built with care. Your support keeps it independent.")).
+				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).TextAlign(ui.Center)
+			supBtn := ui.ButtonBase(ctx).Height(theme.DialogButtonHeight).Padding(0, 18).Gap(theme.SpaceSM).
+				Center().Radius(theme.DialogButtonHeight / 2).Cursor(ui.CursorPointer).Label("Support on GitHub")
+			supBg := tokens.Brand.Alpha(0.18)
+			if supBtn.Pressed() {
+				supBg = tokens.Brand.Alpha(0.32)
+			} else if supBtn.Hovered() {
+				supBg = tokens.Brand.Alpha(0.25)
 			}
-		}
-		components.FormRow(ctx, tokens, c.text("支持提醒", "Support reminders"), func() {
-			enabled := c.supportReminders
-			ui.Switch(ctx, &enabled).Label(c.text("允许偶尔再次询问", "Allow an occasional reminder"))
-			if enabled != c.supportReminders {
-				c.setSupportReminders(enabled)
+			supBtn.Background(supBtn.AnimateColor("sup-cta", supBg, theme.HoverAnim())).Children(func() {
+				ui.Icon(ctx, icons.Glyph("heart")).Size(14, 14).TextColor(tokens.Brand)
+				ui.Text(ctx, c.text("在 GitHub 支持项目", "Support on GitHub")).FontSize(theme.RowFont).FontWeight(600).TextColor(tokens.Brand)
+			})
+			if supBtn.Clicked() {
+				if err := openExternalURL(supportCheckoutURL); err != nil {
+					log.Printf("support link failed: %v", err)
+				}
 			}
+		})
+
+		components.SettingsCard(ctx, tokens, "", func() {
+			components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+				Title:    c.text("支持提醒", "Support reminders"),
+				Subtitle: c.text("允许每隔一段时间温和提示一次", "Allow an occasional gentle reminder"),
+			}, func() {
+				enabled := c.supportReminders
+				ui.Switch(ctx, &enabled).Label(c.text("允许偶尔再次询问", "Allow an occasional reminder"))
+				if enabled != c.supportReminders {
+					c.setSupportReminders(enabled)
+				}
+			})
 		})
 	})
 }

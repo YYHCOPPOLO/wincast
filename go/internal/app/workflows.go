@@ -13,14 +13,19 @@ import (
 	"github.com/YYHCOPPOLO/wincast/go/internal/features/snippets"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/editors"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
-// workflowFeature renders one feature switch in a settings card.
-func (c *controller) workflowFeature(ctx *ui.Context, tokens theme.Tokens, label string, enabled bool, set func(bool)) {
-	components.FormRow(ctx, tokens, label, func() {
+// workflowFeature renders one feature master switch in a SettingsCard.
+func (c *controller) workflowFeature(ctx *ui.Context, tokens theme.Tokens, label, subtitle string, glyph *ui.SVG, enabled bool, set func(bool)) {
+	components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+		Title:    label,
+		Subtitle: subtitle,
+		Icon:     glyph,
+	}, func() {
 		value := enabled
 		ui.Switch(ctx, &value).Label(label)
 		if value != enabled {
@@ -29,8 +34,12 @@ func (c *controller) workflowFeature(ctx *ui.Context, tokens theme.Tokens, label
 	})
 }
 
-func (c *controller) launcherVisibility(ctx *ui.Context, tokens theme.Tokens, key string, value bool) {
-	components.FormRow(ctx, tokens, c.text("启动器显示", "Show in launcher"), func() {
+func (c *controller) launcherVisibility(ctx *ui.Context, tokens theme.Tokens, key string, value, disabled bool) {
+	components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+		Title:    c.text("在启动器中显示", "Show in launcher"),
+		Subtitle: c.text("隐藏后快捷键与关键词仍正常工作", "Shortcuts and keywords continue working even when hidden"),
+		Disabled: disabled,
+	}, func() {
 		enabled := value
 		ui.Switch(ctx, &enabled)
 		if enabled != value {
@@ -39,25 +48,60 @@ func (c *controller) launcherVisibility(ctx *ui.Context, tokens theme.Tokens, ke
 	})
 }
 
-func (c *controller) workflowRow(ctx *ui.Context, tokens theme.Tokens, name, subtitle, hotkey, extraLabel string, extra, edit, remove func()) {
-	ui.Row(ctx).FillWidth().Padding(4, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Column(ctx).Grow(1).Gap(1).Children(func() {
-			ui.Text(ctx, name).FontSize(theme.RowFont).TextColor(tokens.Text).SingleLine()
-			line := subtitle
-			if hotkey != "" {
-				line += " · " + hotkey
+func (c *controller) workflowRow(ctx *ui.Context, tokens theme.Tokens, glyph *ui.SVG, name, subtitle, hotkey, extraTip string, extraActive bool, extra, edit, remove func()) {
+	row := ui.Row(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceLG).AlignItems(ui.Center)
+	bg := ui.Transparent
+	if row.Hovered() {
+		bg = tokens.RowHover
+	}
+	row.Background(row.AnimateColor("wf-row", bg, theme.HoverAnim())).Children(func() {
+		components.SettingsTabIcon(ctx, glyph, tokens.Accent, theme.RowIcon)
+		ui.Column(ctx).Grow(1).Gap(2).Children(func() {
+			ui.Text(ctx, name).FontSize(theme.RowFont).FontWeight(500).TextColor(tokens.Text).SingleLine()
+			if subtitle != "" {
+				ui.Text(ctx, subtitle).FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary).SingleLine()
 			}
-			ui.Text(ctx, line).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).SingleLine()
 		})
-		if extra != nil && extraLabel != "" {
-			if ui.Button(ctx, extraLabel).Clicked() {
+		if strings.TrimSpace(hotkey) != "" {
+			components.KeyCapShortcut(ctx, tokens, hotkey, components.KeyCapFilled, components.KeyCapCompact)
+		}
+		if extra != nil && extraTip != "" {
+			tint := tokens.TextTertiary
+			if extraActive {
+				tint = tokens.PrimaryAction
+			}
+			if components.BarButton(ctx, tokens, components.BarButtonOptions{
+				Chrome:   components.BarButtonRounded,
+				Compact:  true,
+				Selected: extraActive,
+				Tooltip:  extraTip,
+				Label:    extraTip,
+			}, func() {
+				ui.Icon(ctx, icons.Glyph("pin")).Size(13, 13).TextColor(tint)
+			}).Clicked() {
 				extra()
 			}
 		}
-		if ui.Button(ctx, c.text("编辑", "Edit")).Clicked() {
+		editTip := c.text("编辑", "Edit")
+		if components.BarButton(ctx, tokens, components.BarButtonOptions{
+			Chrome:  components.BarButtonRounded,
+			Compact: true,
+			Tooltip: editTip,
+			Label:   editTip,
+		}, func() {
+			ui.Icon(ctx, icons.Glyph("edit")).Size(13, 13).TextColor(tokens.TextSecondary)
+		}).Clicked() {
 			edit()
 		}
-		if ui.Button(ctx, c.text("删除", "Delete")).Clicked() {
+		delTip := c.text("删除", "Delete")
+		if components.BarButton(ctx, tokens, components.BarButtonOptions{
+			Chrome:  components.BarButtonRounded,
+			Compact: true,
+			Tooltip: delTip,
+			Label:   delTip,
+		}, func() {
+			ui.Icon(ctx, icons.Glyph("trash")).Size(13, 13).TextColor(tokens.Destructive)
+		}).Clicked() {
 			remove()
 		}
 	})

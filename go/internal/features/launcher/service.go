@@ -268,3 +268,25 @@ func ValidateDirectories(directories []string) error {
 	}
 	return nil
 }
+
+// MergeDirectories appends built-in always-scanned directories, such as the
+// Desktop folders, to the configured ones. Equivalent spellings are scanned
+// once; the configured entry's order wins over the built-in copy.
+func MergeDirectories(directories, builtin []string) []string {
+	if len(builtin) == 0 {
+		return directories
+	}
+	merged := make([]string, 0, len(directories)+len(builtin))
+	seen := make(map[string]bool, len(directories)+len(builtin))
+	for _, group := range [][]string{directories, builtin} {
+		for _, directory := range group {
+			key := strings.ToLower(filepath.Clean(directory))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			merged = append(merged, directory)
+		}
+	}
+	return merged
+}

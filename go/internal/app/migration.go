@@ -42,63 +42,84 @@ func (c *controller) renderMigrationCard(ctx *ui.Context, tokens theme.Tokens, z
 		}
 		c.migrationSnapshotsLoaded = true
 	}
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, c.text("旧版数据", "Legacy data")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
-		ui.Text(ctx, c.text("从旧版 Windows 应用导入设置、命令、快捷链接、片段、笔记、启动器学习和 AI 历史；迁移前会先快照当前配置。",
-			"Import settings, commands, quicklinks, snippets, notes, launcher learning and AI history from the legacy Windows app; the current profile is snapshotted first.")).
-			FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
-		components.FormRow(ctx, tokens, c.text("来源目录", "Source folder"), func() {
-			ui.Row(ctx).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(ctx, &c.migrationSource).Grow(1).Label(c.text("旧版设置目录", "Legacy settings folder"))
-				previewButton := ui.Button(ctx, c.text("检测", "Inspect"))
-				migrateButton := ui.Button(ctx, c.text("迁移…", "Migrate…"))
-				if c.migrationBusy {
-					previewButton.Disabled(true)
-					migrateButton.Disabled(true)
-				}
-				if previewButton.Clicked() {
-					c.inspectLegacy()
-				}
-				if migrateButton.Clicked() {
-					c.migrateLegacy()
-				}
-			})
+	components.SettingsCard(ctx, tokens, c.text("旧版数据迁移", "Legacy Data Migration"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("旧版配置目录", "Legacy source folder"),
+			Subtitle: c.text("迁移前会自动为当前配置创建安全快照", "Snapshots your current profile automatically before migrating"),
+		}, func() {
+			ui.TextInput(ctx, &c.migrationSource).Width(200).Label(c.text("旧版设置目录", "Legacy settings folder"))
+			previewButton := ui.Button(ctx, c.text("检测", "Inspect"))
+			migrateButton := ui.PrimaryButton(ctx, c.text("迁移…", "Migrate…"))
+			if c.migrationBusy {
+				previewButton.Disabled(true)
+				migrateButton.Disabled(true)
+			}
+			if previewButton.Clicked() {
+				c.inspectLegacy()
+			}
+			if migrateButton.Clicked() {
+				c.migrateLegacy()
+			}
 		})
 		if preview := c.migrationPreview; preview != nil {
-			line := fmt.Sprintf(c.text("设置 %d 项 · 命令 %d · 快捷链接 %d · 片段 %d · 笔记 %d · 剪贴板 %d 条 · 收藏 %d · 隐藏 %d · 学习 %d 条",
-				"settings %d · commands %d · quicklinks %d · snippets %d · notes %d · clips %d · favorites %d · hidden %d · learning %d"),
-				preview.SettingsFields, preview.Commands, preview.Quicklinks, preview.Snippets, preview.Notes,
-				preview.ClipboardItems, preview.Favorites, preview.Hidden, preview.Ranking)
-			ui.Text(ctx, line).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-			ai := c.text("AI 历史：无", "AI history: none")
+			type statItem struct {
+				label string
+				value string
+			}
+			aiVal := c.text("无", "None")
 			if preview.AIHistory {
-				ai = c.text("AI 历史：有", "AI history: present")
+				aiVal = c.text("包含", "Yes")
 			}
 			if preview.AIKeys > 0 {
-				ai += c.text(fmt.Sprintf(" · 密钥 %d", preview.AIKeys), fmt.Sprintf(" · keys %d", preview.AIKeys))
+				aiVal += fmt.Sprintf(" (+%d key)", preview.AIKeys)
 			}
-			ui.Text(ctx, ai).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
-			for _, warning := range preview.Warnings {
-				ui.Text(ctx, warning).FontSize(theme.TrailingFont).TextColor(tokens.Destructive).SingleLine()
+			stats := []statItem{
+				{c.text("设置项", "Settings"), fmt.Sprintf("%d", preview.SettingsFields)},
+				{c.text("命令", "Commands"), fmt.Sprintf("%d", preview.Commands)},
+				{c.text("快捷链接", "Quicklinks"), fmt.Sprintf("%d", preview.Quicklinks)},
+				{c.text("片段", "Snippets"), fmt.Sprintf("%d", preview.Snippets)},
+				{c.text("笔记", "Notes"), fmt.Sprintf("%d", preview.Notes)},
+				{c.text("剪贴板", "Clips"), fmt.Sprintf("%d", preview.ClipboardItems)},
+				{c.text("收藏 / 隐藏", "Fav / Hidden"), fmt.Sprintf("%d / %d", preview.Favorites, preview.Hidden)},
+				{c.text("AI 数据", "AI Data"), aiVal},
 			}
+			ui.Column(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceMD).Children(func() {
+				ui.Grid(ctx).FillWidth().Columns(4).Gap(theme.SpaceMD).Children(func() {
+					for _, st := range stats {
+						ui.Column(ctx).Padding(theme.SpaceMD, theme.SpaceLG).Gap(2).
+							Radius(theme.BarControlRadius).Background(tokens.ControlSurface).Children(func() {
+							ui.Text(ctx, st.value).Font(theme.MonospaceFont).FontSize(theme.PanelTitleFont).
+								FontWeight(600).TextColor(tokens.Text).SingleLine()
+							ui.Text(ctx, st.label).FontSize(theme.KeyCapFont).TextColor(tokens.TextSecondary).SingleLine()
+						})
+					}
+				})
+				for _, warning := range preview.Warnings {
+					ui.Text(ctx, warning).FontSize(theme.CaptionFont).TextColor(tokens.Destructive)
+				}
+			})
 		}
 		if c.migrationStatus != "" {
-			ui.Text(ctx, c.migrationStatus).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).SingleLine()
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceSM, 16).Children(func() {
+				ui.Text(ctx, c.migrationStatus).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary)
+			})
 		}
 	})
 	if len(c.migrationSnapshots) > 0 {
-		components.Card(ctx, tokens, func() {
-			ui.Text(ctx, c.text("快照", "Snapshots")).FontSize(theme.SectionFont).
-				TextColor(tokens.TextTertiary).Role(ui.RoleHeading)
-			ui.Text(ctx, c.text("恢复只覆盖快照内的文件；迁移后新增的数据不会被删除，需先导出。",
-				"Restoring only overwrites files in the snapshot; data created after migration is kept, so export it first.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+		components.SettingsCard(ctx, tokens, c.text("迁移前快照", "Snapshots"), func() {
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceSM, 16).Children(func() {
+				ui.Text(ctx, c.text("恢复仅覆盖快照内包含的文件，迁移后新增的数据会保留。",
+					"Restoring overwrites files from the snapshot while keeping newly created files.")).
+					FontSize(theme.CaptionFont).TextColor(tokens.TextTertiary)
+			})
 			limit := min(len(c.migrationSnapshots), 5)
 			for index := 0; index < limit; index++ {
 				snapshot := c.migrationSnapshots[index]
-				components.FormRow(ctx, tokens, snapshot.At.Format("2006-01-02 15:04:05"), func() {
-					button := ui.Button(ctx, c.text("恢复…", "Restore…")).AlignSelf(ui.Start)
+				components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+					Title:    snapshot.At.Format("2006-01-02 15:04:05"),
+					Subtitle: filepath.Base(snapshot.Path),
+				}, func() {
+					button := ui.Button(ctx, c.text("恢复快照…", "Restore…"))
 					if c.migrationBusy {
 						button.Disabled(true)
 					}

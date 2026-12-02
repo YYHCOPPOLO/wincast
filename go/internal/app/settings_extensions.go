@@ -9,7 +9,7 @@ import (
 	"github.com/YYHCOPPOLO/wincast/go/internal/features/extensions"
 	"github.com/YYHCOPPOLO/wincast/go/internal/features/settings"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/components"
-	"github.com/YYHCOPPOLO/wincast/go/internal/ui/editors"
+	"github.com/YYHCOPPOLO/wincast/go/internal/ui/icons"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/palette"
 	"github.com/YYHCOPPOLO/wincast/go/internal/ui/theme"
 	"github.com/egoist/mygo"
@@ -72,15 +72,15 @@ func (c *controller) extensionsSettingsPage(ctx *ui.Context, tokens theme.Tokens
 		c.extensionSearchCard(ctx, tokens, zh)
 		return
 	}
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, c.text("扩展", "Extensions")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
-		ui.Text(ctx, c.text("运行 Raycast 扩展。开启即表示允许第三方 JavaScript 在你的电脑上运行。",
-			"Run Raycast extensions. Turning this on is consent to run third-party JavaScript on your computer.")).
-			FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-		components.FormRow(ctx, tokens, c.text("启用扩展", "Enable extensions"), func() {
+	components.SettingsCard(ctx, tokens, c.text("扩展运行时", "Extensions Runtime"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("启用 Raycast 扩展", "Enable Extensions"),
+			Subtitle: c.text("开启即表示允许第三方 JavaScript 在本机运行；关闭时不扫描、不加载任何扩展", "Consent to run third-party JavaScript locally; nothing loads while off"),
+			Icon:     icons.Glyph("puzzle"),
+			IconTint: tokens.Brand,
+		}, func() {
 			enabled := c.extensionsEnabled
-			ui.Switch(ctx, &enabled).Label(c.text("关闭时不扫描、不加载任何扩展", "Nothing is scanned or loaded while off"))
+			ui.Switch(ctx, &enabled).Label(c.text("启用扩展", "Enable extensions"))
 			if enabled != c.extensionsEnabled {
 				if enabled {
 					c.extensionEnableConfirm = true
@@ -89,18 +89,22 @@ func (c *controller) extensionsSettingsPage(ctx *ui.Context, tokens theme.Tokens
 				}
 			}
 		})
-		components.FormRow(ctx, tokens, c.text("启动器显示", "Show in launcher"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("在启动器中显示扩展命令", "Show extension commands in launcher"),
+			Subtitle: c.text("在主搜索结果中列出已安装扩展的命令", "List installed extension commands in root search"),
+			Disabled: !c.extensionsEnabled,
+		}, func() {
 			enabled := c.extensionsShowInLauncher
-			sw := ui.Switch(ctx, &enabled).Label(c.text("在搜索中列出扩展命令", "List extension commands in search"))
-			if !c.extensionsEnabled {
-				sw.Disabled(true)
-			}
+			ui.Switch(ctx, &enabled).Label(c.text("启动器显示", "Show in launcher"))
 			if enabled != c.extensionsShowInLauncher {
 				c.setExtensionsShowInLauncher(enabled)
 			}
 		})
 		if c.extensionInstallStatus != "" {
-			ui.Text(ctx, c.extensionInstallStatus).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceSM, 16).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+				ui.Icon(ctx, icons.Glyph("info")).Size(13, 13).TextColor(tokens.TextSecondary)
+				ui.Text(ctx, c.extensionInstallStatus).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).Grow(1)
+			})
 		}
 	})
 
@@ -118,19 +122,30 @@ func (c *controller) extensionEnableAlert(ctx *ui.Context, tokens theme.Tokens, 
 	if !c.extensionEnableConfirm {
 		return
 	}
-	open := true
-	choice := ui.AlertDialog(ctx, &open,
-		c.text("启用扩展？", "Enable Extensions?"),
-		c.text("扩展是第三方 JavaScript，可访问网络、文件和剪贴板。只安装你信任的扩展。",
-			"Extensions are third-party JavaScript with access to the network, files and the clipboard. Install only extensions you trust."),
-		c.text("取消", "Cancel"), c.text("启用", "Enable"))
-	if choice == 1 {
-		c.extensionEnableConfirm = false
-		c.setExtensionsEnabled(true)
-	}
-	if choice == ui.AlertDismissed {
-		c.extensionEnableConfirm = false
-	}
+	components.ActionDialog(ctx, tokens, &c.extensionEnableConfirm, components.DialogSpec{
+		Icon:  icons.Glyph("puzzle"),
+		Tone:  components.DialogToneDanger,
+		Title: c.text("启用扩展运行时？", "Enable Extensions?"),
+		Message: c.text("扩展是第三方 JavaScript，可访问网络、文件和剪贴板。请只安装你信任的扩展。",
+			"Extensions are third-party JavaScript with access to network, files, and clipboard. Install only extensions you trust."),
+		Actions: []components.DialogAction{
+			{
+				Label: c.text("取消", "Cancel"),
+				Role:  components.DialogRoleCancel,
+				OnClick: func() {
+					c.extensionEnableConfirm = false
+				},
+			},
+			{
+				Label: c.text("启用扩展", "Enable"),
+				Role:  components.DialogRolePrimary,
+				OnClick: func() {
+					c.extensionEnableConfirm = false
+					c.setExtensionsEnabled(true)
+				},
+			},
+		},
+	})
 }
 
 func (c *controller) extensionUninstallAlert(ctx *ui.Context, tokens theme.Tokens, zh bool) {
@@ -138,55 +153,107 @@ func (c *controller) extensionUninstallAlert(ctx *ui.Context, tokens theme.Token
 		return
 	}
 	open := true
-	choice := ui.AlertDialog(ctx, &open,
-		c.text("卸载扩展？", "Uninstall Extension?"),
-		c.text("扩展文件、偏好和本地存储都会被删除。", "The extension, its preferences and local storage are removed."),
-		c.text("取消", "Cancel"), c.text("卸载", "Uninstall"))
-	if choice == 1 {
-		name := c.extensionUninstallConfirm
-		c.extensionUninstallConfirm = ""
-		for _, owner := range c.extensions.Installed() {
-			if owner.ID() != name {
-				continue
-			}
-			if err := c.extensions.Uninstall(owner); err != nil {
-				c.extensionInstallStatus = err.Error()
-			} else {
-				c.extensionInstallStatus = c.text("已卸载 ", "Uninstalled ") + owner.Title()
-			}
-			break
-		}
-		c.refreshExtras()
-		c.updateSettings(func() {})
-	}
-	if choice == ui.AlertDismissed {
-		c.extensionUninstallConfirm = ""
-	}
+	components.ActionDialog(ctx, tokens, &open, components.DialogSpec{
+		Icon:    icons.Glyph("trash"),
+		Tone:    components.DialogToneDanger,
+		Title:   c.text("卸载扩展？", "Uninstall Extension?"),
+		Message: c.text("扩展文件、偏好设置和本地存储都会被永久删除。", "The extension files, preferences, and local storage will be removed."),
+		Actions: []components.DialogAction{
+			{
+				Label: c.text("取消", "Cancel"),
+				Role:  components.DialogRoleCancel,
+				OnClick: func() {
+					c.extensionUninstallConfirm = ""
+				},
+			},
+			{
+				Label: c.text("卸载", "Uninstall"),
+				Role:  components.DialogRoleDestructive,
+				OnClick: func() {
+					name := c.extensionUninstallConfirm
+					c.extensionUninstallConfirm = ""
+					for _, owner := range c.extensions.Installed() {
+						if owner.ID() != name {
+							continue
+						}
+						if err := c.extensions.Uninstall(owner); err != nil {
+							c.extensionInstallStatus = err.Error()
+						} else {
+							c.extensionInstallStatus = c.text("已卸载 ", "Uninstalled ") + owner.Title()
+						}
+						break
+					}
+					c.refreshExtras()
+					c.updateSettings(func() {})
+				},
+			},
+		},
+		OnDismiss: func() {
+			c.extensionUninstallConfirm = ""
+		},
+	})
 }
 
 func (c *controller) installedExtensionsCard(ctx *ui.Context, tokens theme.Tokens, zh bool) {
 	installed := c.extensions.Installed()
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, c.text("已安装", "Installed")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
+	components.SettingsCard(ctx, tokens, fmt.Sprintf(c.text("已安装扩展 (%d)", "Installed Extensions (%d)"), len(installed)), func() {
 		if len(installed) == 0 {
-			ui.Text(ctx, c.text("还没有安装扩展。", "No extensions are installed yet.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceXXL, 16).Center().Children(func() {
+				ui.Text(ctx, c.text("还没有安装扩展，可从下方扩展商店搜索安装。", "No extensions installed yet. Browse the store below to install one.")).
+					FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+			})
 			return
 		}
-		for _, owner := range installed {
-			ui.Column(ctx).FillWidth().Padding(8, 0).Gap(4).Children(func() {
-				ui.Row(ctx).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Column(ctx).Grow(1).Gap(1).Children(func() {
-						ui.Text(ctx, owner.Title()).FontSize(theme.RowFont).FontWeight(600).TextColor(tokens.Text)
-						meta := owner.Manifest.Description
-						if meta == "" {
-							meta = fmt.Sprintf("%s · %d commands", owner.Manifest.Author, len(owner.Manifest.Commands))
+		for _, item := range installed {
+			owner := item
+			expanded := c.extensionSettingsName == owner.ID()
+			appearance := c.extensionAppearanceFor(owner.ID())
+			ui.Column(ctx).FillWidth().Children(func() {
+				row := ui.Row(ctx).FillWidth().Padding(theme.SpaceXL, 16).Gap(theme.SpaceLG).AlignItems(ui.Center)
+				bg := ui.Transparent
+				if row.Hovered() {
+					bg = tokens.RowHover
+				}
+				row.Background(row.AnimateColor("ext-inst", bg, theme.HoverAnim())).Children(func() {
+					// Extension icon tile (appearance override or default puzzle tile).
+					if appearance != nil {
+						ui.Column(ctx).Size(28, 28).Center().Radius(theme.ThumbnailRadius).
+							Background(palette.ExtensionTintColor(appearance.Tint)).Role(ui.RoleNone).Children(func() {
+							ui.Text(ctx, palette.ExtensionSymbolGlyph(appearance.Symbol)).Font("Segoe Fluent Icons").
+								FontSize(15).TextColor(ui.RGB(255, 255, 255)).TextAlign(ui.Center)
+						})
+					} else {
+						components.SettingsTabIcon(ctx, icons.Glyph("puzzle"), tokens.Brand, 28)
+					}
+
+					ui.Column(ctx).Grow(1).Gap(2).Children(func() {
+						ui.Row(ctx).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+							ui.Text(ctx, owner.Title()).FontSize(theme.RowFont).FontWeight(600).TextColor(tokens.Text).SingleLine()
+							ui.Row(ctx).Padding(1, theme.SpaceSM).Radius(theme.KeyCapRadius).Background(tokens.ControlSurface).Children(func() {
+								ui.Text(ctx, fmt.Sprintf(c.text("%d 命令", "%d cmds"), len(owner.Manifest.Commands))).
+									FontSize(theme.KeyCapFont).TextColor(tokens.TextSecondary).SingleLine()
+							})
+							if owner.Manifest.Author != "" {
+								ui.Row(ctx).Padding(1, theme.SpaceSM).Radius(theme.KeyCapRadius).Background(tokens.Card2).Children(func() {
+									ui.Text(ctx, owner.Manifest.Author).FontSize(theme.KeyCapFont).TextColor(tokens.TextTertiary).SingleLine()
+								})
+							}
+						})
+						if owner.Manifest.Description != "" {
+							ui.Text(ctx, owner.Manifest.Description).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary).SingleLine()
 						}
-						ui.Text(ctx, meta).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).SingleLine()
 					})
-					if ui.Button(ctx, c.text("命令", "Commands")).Clicked() {
-						if c.extensionSettingsName == owner.ID() {
+
+					if components.BarButton(ctx, tokens, components.BarButtonOptions{
+						Chrome:   components.BarButtonRounded,
+						Selected: expanded,
+						Tooltip:  c.text("展开命令与快捷键", "Show commands & shortcuts"),
+						Label:    c.text("命令", "Commands"),
+					}, func() {
+						ui.Text(ctx, c.text("命令", "Commands")).FontSize(theme.CaptionFont).FontWeight(500).TextColor(tokens.TextSecondary).SingleLine()
+						ui.Icon(ctx, icons.Glyph("chevron-down")).Size(11, 11).TextColor(tokens.TextTertiary)
+					}).Clicked() {
+						if expanded {
 							c.extensionSettingsName = ""
 							c.extensionSettingsCommand = ""
 						} else {
@@ -194,33 +261,71 @@ func (c *controller) installedExtensionsCard(ctx *ui.Context, tokens theme.Token
 							c.extensionSettingsCommand = ""
 						}
 					}
-					if ui.Button(ctx, c.text("文件夹", "Folder")).Clicked() {
+
+					if components.BarButton(ctx, tokens, components.BarButtonOptions{
+						Chrome:  components.BarButtonRounded,
+						Compact: true,
+						Tooltip: c.text("打开目录", "Reveal folder"),
+						Label:   c.text("文件夹", "Folder"),
+					}, func() {
+						ui.Icon(ctx, icons.Glyph("folder")).Size(13, 13).TextColor(tokens.TextSecondary)
+					}).Clicked() {
 						_ = mygo.Shell.OpenPath(owner.Directory)
 					}
-					if ui.Button(ctx, c.text("偏好", "Preferences")).Clicked() {
+
+					if components.BarButton(ctx, tokens, components.BarButtonOptions{
+						Chrome:  components.BarButtonRounded,
+						Compact: true,
+						Tooltip: c.text("扩展偏好", "Preferences"),
+						Label:   c.text("偏好", "Preferences"),
+					}, func() {
+						ui.Icon(ctx, icons.Glyph("sliders")).Size(13, 13).TextColor(tokens.TextSecondary)
+					}).Clicked() {
 						c.openExtensionPreferences(owner.ID(), "")
 					}
-					if ui.Button(ctx, c.text("卸载", "Uninstall")).Clicked() {
+
+					if components.BarButton(ctx, tokens, components.BarButtonOptions{
+						Chrome:  components.BarButtonRounded,
+						Compact: true,
+						Tooltip: c.text("卸载扩展", "Uninstall"),
+						Label:   c.text("卸载", "Uninstall"),
+					}, func() {
+						ui.Icon(ctx, icons.Glyph("trash")).Size(13, 13).TextColor(tokens.Destructive)
+					}).Clicked() {
 						c.extensionUninstallConfirm = owner.ID()
 					}
 				})
-				if c.extensionSettingsName == owner.ID() {
-					c.extensionAppearanceRow(ctx, tokens, owner)
-					for _, command := range owner.Manifest.Commands {
-						entryID := extensions.CommandRef{ExtensionName: owner.ID(), CommandName: command.Name}.EntryID()
-						ui.Row(ctx).FillWidth().Padding(0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(ctx, command.Title).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).Grow(1)
-							if command.Mode.Supported() {
-								c.extensionCommandShortcutRecorder(ctx, tokens, entryID)
-							} else {
-								ui.Text(ctx, c.text("菜单栏命令", "Menu bar command")).
-									FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
-							}
-							if ui.Button(ctx, c.text("命令偏好", "Command Preferences")).Clicked() {
-								c.openExtensionPreferences(owner.ID(), command.Name)
-							}
-						})
-					}
+
+				if expanded {
+					ui.Column(ctx).FillWidth().Padding(theme.SpaceSM, 16, theme.SpaceXL, 54).Gap(theme.SpaceSM).
+						Background(tokens.Card2).Children(func() {
+						c.extensionAppearanceRow(ctx, tokens, owner)
+						for _, command := range owner.Manifest.Commands {
+							cmd := command
+							entryID := extensions.CommandRef{ExtensionName: owner.ID(), CommandName: cmd.Name}.EntryID()
+							ui.Row(ctx).FillWidth().Padding(theme.SpaceXS, 0).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+								ui.Icon(ctx, icons.Glyph("terminal")).Size(12, 12).TextColor(tokens.TextTertiary)
+								ui.Text(ctx, cmd.Title).FontSize(theme.TrailingFont).FontWeight(500).TextColor(tokens.Text).Grow(1).SingleLine()
+								if cmd.Mode.Supported() {
+									c.extensionCommandShortcutRecorder(ctx, tokens, entryID)
+								} else {
+									ui.Row(ctx).Padding(theme.SpaceXXS, theme.SpaceSM).Radius(theme.KeyCapRadius).Background(tokens.ControlSurface).Children(func() {
+										ui.Text(ctx, c.text("菜单栏命令", "Menu bar")).FontSize(theme.KeyCapFont).TextColor(tokens.TextTertiary)
+									})
+								}
+								if components.BarButton(ctx, tokens, components.BarButtonOptions{
+									Chrome:  components.BarButtonRounded,
+									Compact: true,
+									Tooltip: c.text("命令偏好", "Command Preferences"),
+									Label:   c.text("命令偏好", "Command Preferences"),
+								}, func() {
+									ui.Icon(ctx, icons.Glyph("sliders")).Size(12, 12).TextColor(tokens.TextSecondary)
+								}).Clicked() {
+									c.openExtensionPreferences(owner.ID(), cmd.Name)
+								}
+							})
+						}
+					})
 				}
 			})
 		}
@@ -239,13 +344,13 @@ func (c *controller) extensionAppearanceRow(ctx *ui.Context, tokens theme.Tokens
 			tint = appearance.Tint
 		}
 	}
-	ui.Row(ctx).FillWidth().Padding(0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(ctx, c.text("启动器图标", "Launcher Icon")).FontSize(theme.TrailingFont).
-			TextColor(tokens.TextSecondary).Width(120)
+	ui.Row(ctx).FillWidth().Padding(theme.SpaceXS, 0, theme.SpaceSM, 0).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+		ui.Text(ctx, c.text("启动器图标", "Launcher Icon")).FontSize(theme.CaptionFont).FontWeight(500).
+			TextColor(tokens.TextSecondary).Width(92)
 		ui.Column(ctx).Width(22).Height(22).Center().Radius(5).
 			Background(palette.ExtensionTintColor(tint)).Children(func() {
 			ui.Text(ctx, palette.ExtensionSymbolGlyph(symbol)).Font("Segoe Fluent Icons").
-				FontSize(13).TextColor(ui.RGBA(255, 255, 255, 255)).TextAlign(ui.Center)
+				FontSize(13).TextColor(ui.RGB(255, 255, 255)).TextAlign(ui.Center)
 		})
 		ui.MenuButton(ctx, symbol, func(menu *ui.Menu) {
 			for _, candidate := range extensionAppearanceSymbols {
@@ -253,7 +358,7 @@ func (c *controller) extensionAppearanceRow(ctx *ui.Context, tokens theme.Tokens
 					c.setExtensionAppearance(owner.ID(), &extensionAppearance{Symbol: candidate, Tint: tint})
 				}
 			}
-		}).MaxWidth(190)
+		}).MaxWidth(180)
 		ui.MenuButton(ctx, strings.ToUpper(tint[:1])+tint[1:], func(menu *ui.Menu) {
 			for _, candidate := range extensionAppearanceTints {
 				label := strings.ToUpper(candidate[:1]) + candidate[1:]
@@ -261,9 +366,9 @@ func (c *controller) extensionAppearanceRow(ctx *ui.Context, tokens theme.Tokens
 					c.setExtensionAppearance(owner.ID(), &extensionAppearance{Symbol: symbol, Tint: candidate})
 				}
 			}
-		}).MaxWidth(120)
+		}).MaxWidth(110)
 		if appearance != nil {
-			if ui.Button(ctx, c.text("恢复", "Reset")).Clicked() {
+			if ui.Button(ctx, c.text("恢复默认", "Reset")).Clicked() {
 				c.setExtensionAppearance(owner.ID(), nil)
 			}
 		}
@@ -271,158 +376,165 @@ func (c *controller) extensionAppearanceRow(ctx *ui.Context, tokens theme.Tokens
 }
 
 // extensionCommandShortcutRecorder edits one extension command's global
-// shortcut. The recording id is namespaced so a built-in recorder and an
-// extension recorder can never claim the same session.
+// shortcut via the unified ShortcutRecorder widget.
 func (c *controller) extensionCommandShortcutRecorder(ctx *ui.Context, tokens theme.Tokens, entryID string) {
 	recordingID := "extension:" + entryID
-	if c.commandShortcutRecording == recordingID {
-		capture := ""
-		ui.TextInput(ctx, &capture).Width(180).
-			Placeholder(c.text("按下组合键…", "Press a shortcut…")).
-			AutoFocus().
-			OnTextKey(func(key ui.TextKey) bool {
-				if key.Mods == 0 && key.Key == ui.KeyEscape {
-					c.cancelCommandShortcutRecording()
-					return true
-				}
-				if key.Mods == 0 && key.Key == ui.KeyBackspace {
-					c.setExtensionHotkey(entryID, "")
-					return true
-				}
-				accelerator, ok := editors.FormatAccelerator(key.Mods, key.Key)
-				if !ok {
-					return true
-				}
-				c.setExtensionHotkey(entryID, accelerator)
-				return true
-			})
-		return
-	}
-	value := c.extensionHotkey(entryID)
-	label := value
-	if label == "" {
-		label = c.text("设置快捷键…", "Set shortcut…")
-	}
-	ui.Row(ctx).Gap(6).AlignItems(ui.Center).Children(func() {
-		if ui.Button(ctx, label).Clicked() {
-			c.beginCommandShortcutRecording(recordingID)
-		}
-		if value != "" {
-			if ui.Button(ctx, c.text("清除", "Clear")).Clicked() {
-				c.setExtensionHotkey(entryID, "")
-			}
-		}
+	components.ShortcutRecorder(ctx, tokens, components.ShortcutRecorderOptions{
+		Key:           recordingID,
+		Value:         c.extensionHotkey(entryID),
+		Recording:     c.commandShortcutRecording == recordingID,
+		Placeholder:   c.text("快捷键", "Shortcut"),
+		RecordingHint: c.text("按下组合键…", "Type chord…"),
+		ClearTooltip:  c.text("清除快捷键", "Clear shortcut"),
+		OnStart:       func() { c.beginCommandShortcutRecording(recordingID) },
+		OnCancel:      func() { c.cancelCommandShortcutRecording() },
+		OnCapture:     func(accel string) { c.setExtensionHotkey(entryID, accel) },
+		OnClear:       func() { c.setExtensionHotkey(entryID, "") },
 	})
 }
 
 func (c *controller) installExtensionsCard(ctx *ui.Context, tokens theme.Tokens, zh bool) {
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, c.text("安装新扩展", "Install New")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
-		ui.Row(ctx).Gap(8).Children(func() {
-			if ui.Button(ctx, c.text("搜索扩展商店…", "Search Registries…")).Clicked() {
+	components.SettingsCard(ctx, tokens, c.text("安装扩展", "Install Extensions"), func() {
+		components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+			Title:    c.text("获取新扩展", "Get extensions"),
+			Subtitle: c.text("仅复制 package.json、已构建命令与 assets，从不执行安装脚本", "Copies package.json, built bundles, and assets only; install scripts never run"),
+		}, func() {
+			if ui.PrimaryButton(ctx, c.text("扩展商店…", "Store…")).Clicked() {
 				c.extensionSearchOpen = true
 				c.extensionSearchQuery = ""
 				c.extensionSearchResults = nil
 				c.extensionSearchFailures = nil
 			}
-			if ui.Button(ctx, c.text("从 Raycast 导入", "Import from Raycast")).Clicked() {
+			if ui.Button(ctx, c.text("Raycast 导入", "Import Raycast")).Clicked() {
 				c.importFromRaycast()
 			}
-			if ui.Button(ctx, c.text("添加文件夹…", "Add Folder…")).Clicked() {
+			if ui.Button(ctx, c.text("本地目录…", "Folder…")).Clicked() {
 				c.installFromFolder()
 			}
 		})
-		if c.extensionInstallStatus != "" {
-			ui.Text(ctx, c.extensionInstallStatus).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-		}
-		ui.Text(ctx, c.text("仅复制 package.json、已构建的命令和 assets；从不运行安装脚本。",
-			"Only package.json, built command bundles and assets are copied; install scripts never run.")).
-			FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
 	})
 }
 
 func (c *controller) registryCard(ctx *ui.Context, tokens theme.Tokens, zh bool) {
-	components.Card(ctx, tokens, func() {
-		ui.Text(ctx, c.text("注册表", "Registries")).FontSize(theme.SectionFont).
-			TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
+	components.SettingsCard(ctx, tokens, c.text("扩展源注册表", "Registries"), func() {
 		for _, registry := range extensions.DefaultRegistries() {
-			components.FormRow(ctx, tokens, registry.Name, func() {
-				ui.Text(ctx, c.text("已启用", "Enabled")).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+				Title:    registry.Name,
+				Subtitle: c.text("GitHub 源需本机 Node.js 与包管理器；商店源开箱即用", "GitHub installs need Node.js + package manager; Store works out of the box"),
+			}, func() {
+				ui.Row(ctx).Padding(theme.SpaceXXS, theme.SpaceMD).Gap(theme.SpaceXS).AlignItems(ui.Center).
+					Radius(theme.BarButtonHeight / 2).Background(tokens.GreenSoft).Children(func() {
+					ui.Box(ctx).Size(6, 6).Radius(3).Background(tokens.Success)
+					ui.Text(ctx, c.text("已启用", "Enabled")).FontSize(theme.KeyCapFont).FontWeight(600).TextColor(tokens.Success)
+				})
 			})
 		}
-		ui.Text(ctx, c.text("GitHub 源安装需要 Node.js 和 pnpm、Bun、Yarn 或 npm；扩展商店安装不需要。",
-			"GitHub source installs need Node.js and pnpm, Bun, Yarn or npm; Store installs do not.")).
-			FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
 	})
 }
 
 func (c *controller) extensionSearchCard(ctx *ui.Context, tokens theme.Tokens, zh bool) {
-	components.Card(ctx, tokens, func() {
-		ui.Row(ctx).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Button(ctx, c.text("返回", "Back")).Clicked() {
+	components.SettingsCard(ctx, tokens, c.text("扩展商店", "Extension Store"), func() {
+		ui.Row(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+			if components.BarButton(ctx, tokens, components.BarButtonOptions{
+				Chrome:  components.BarButtonRounded,
+				Compact: true,
+				Tooltip: c.text("返回已安装列表", "Back"),
+				Label:   c.text("返回", "Back"),
+			}, func() {
+				ui.Icon(ctx, icons.Glyph("chevron-left")).Size(15, 15).TextColor(tokens.TextSecondary)
+			}).Clicked() {
 				c.extensionSearchOpen = false
 			}
-			ui.Text(ctx, c.text("搜索扩展", "Search Extensions")).FontSize(theme.SectionFont).
-				TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
-		})
-		ui.Row(ctx).FillWidth().Gap(8).Children(func() {
-			ui.TextInput(ctx, &c.extensionSearchQuery).Grow(1).Placeholder(c.text("扩展名称…", "Extension name…"))
-			if ui.Button(ctx, c.text("搜索", "Search")).Clicked() {
+			ui.TextInput(ctx, &c.extensionSearchQuery).Grow(1).
+				Placeholder(c.text("输入扩展名称或关键词…", "Search Raycast extensions…")).
+				OnSubmit(c.searchExtensions)
+			if ui.PrimaryButton(ctx, c.text("搜索", "Search")).Clicked() {
 				c.searchExtensions()
 			}
 		})
 		if c.extensionSearchBusy {
-			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(ctx).Size(14, 14)
-				ui.Text(ctx, c.text("正在搜索…", "Searching…")).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceXXL, 16).Center().Gap(theme.SpaceMD).Children(func() {
+				ui.Spinner(ctx).Size(16, 16)
+				ui.Text(ctx, c.text("正在搜索扩展商店…", "Searching registries…")).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
 			})
 		}
 		for _, failure := range c.extensionSearchFailures {
-			ui.Text(ctx, failure).FontSize(theme.TrailingFont).TextColor(tokens.Destructive)
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceSM, 16).Children(func() {
+				ui.Text(ctx, failure).FontSize(theme.TrailingFont).TextColor(tokens.Destructive)
+			})
 		}
 		for index := range c.extensionSearchResults {
 			listing := c.extensionSearchResults[index]
-			ui.Row(ctx).FillWidth().Padding(8, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(ctx).Grow(1).Gap(1).Children(func() {
-					ui.Text(ctx, listing.Title).FontSize(theme.RowFont).TextColor(tokens.Text).SingleLine()
+			row := ui.Row(ctx).FillWidth().Padding(theme.SpaceXL, 16).Gap(theme.SpaceLG).AlignItems(ui.Center)
+			bg := ui.Transparent
+			if row.Hovered() {
+				bg = tokens.RowHover
+			}
+			row.Background(row.AnimateColor("ext-store", bg, theme.HoverAnim())).Children(func() {
+				components.SettingsTabIcon(ctx, icons.Glyph("puzzle"), tokens.Accent, 28)
+				ui.Column(ctx).Grow(1).Gap(2).Children(func() {
+					ui.Row(ctx).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
+						ui.Text(ctx, listing.Title).FontSize(theme.RowFont).FontWeight(600).TextColor(tokens.Text).SingleLine()
+						ui.Row(ctx).Padding(1, theme.SpaceSM).Radius(theme.KeyCapRadius).Background(tokens.ControlSurface).Children(func() {
+							ui.Text(ctx, fmt.Sprintf(c.text("%d 命令", "%d cmds"), listing.CommandCount)).
+								FontSize(theme.KeyCapFont).TextColor(tokens.TextSecondary).SingleLine()
+						})
+						if listing.Downloads > 0 {
+							ui.Row(ctx).Padding(1, theme.SpaceSM).Radius(theme.KeyCapRadius).Background(tokens.Card2).Children(func() {
+								ui.Text(ctx, fmt.Sprintf("%d installs", listing.Downloads)).
+									FontSize(theme.KeyCapFont).TextColor(tokens.TextTertiary).SingleLine()
+							})
+						}
+					})
 					summary := listing.Summary
-					if len(summary) > 140 {
-						summary = summary[:140] + "…"
+					if len(summary) > 120 {
+						summary = summary[:120] + "…"
 					}
 					if summary != "" {
-						ui.Text(ctx, summary).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary).SingleLine()
+						ui.Text(ctx, summary).FontSize(theme.CaptionFont).TextColor(tokens.TextSecondary).SingleLine()
 					}
-					meta := fmt.Sprintf("%s · %d commands · %d installs", listing.Author, listing.CommandCount, listing.Downloads)
-					ui.Text(ctx, meta).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary).SingleLine()
+					if listing.Author != "" {
+						ui.Text(ctx, c.text("作者：", "By ")+listing.Author).FontSize(theme.KeyCapFont).TextColor(tokens.TextTertiary).SingleLine()
+					}
 				})
-				if ui.Button(ctx, c.text("安装", "Install")).Clicked() {
+				if ui.PrimaryButton(ctx, c.text("安装", "Install")).Clicked() {
 					c.installListing(listing)
 				}
 			})
 		}
 		if !c.extensionSearchBusy && len(c.extensionSearchResults) == 0 && c.extensionSearchQuery != "" {
-			ui.Text(ctx, c.text("没有结果。", "No results.")).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceXXL, 16).Center().Children(func() {
+				ui.Text(ctx, c.text("未找到匹配的扩展", "No extensions found")).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+			})
 		}
 	})
 }
 
 func (c *controller) extensionPreferencesCard(ctx *ui.Context, tokens theme.Tokens, zh bool) {
-	components.Card(ctx, tokens, func() {
-		ui.Row(ctx).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Button(ctx, c.text("返回", "Back")).Clicked() {
+	title := c.extensionPrefsName
+	if c.extensionPrefsCommand != "" {
+		title += " · " + c.extensionPrefsCommand
+	}
+	components.SettingsCard(ctx, tokens, title, func() {
+		ui.Row(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceMD).AlignItems(ui.Center).Children(func() {
+			if components.BarButton(ctx, tokens, components.BarButtonOptions{
+				Chrome:  components.BarButtonRounded,
+				Compact: true,
+				Tooltip: c.text("返回扩展列表", "Back"),
+				Label:   c.text("返回", "Back"),
+			}, func() {
+				ui.Icon(ctx, icons.Glyph("chevron-left")).Size(15, 15).TextColor(tokens.TextSecondary)
+			}).Clicked() {
 				c.extensionPrefsOpen = false
 			}
-			title := c.extensionPrefsName
-			if c.extensionPrefsCommand != "" {
-				title += " · " + c.extensionPrefsCommand
-			}
-			ui.Text(ctx, title).FontSize(theme.SectionFont).TextColor(tokens.TextSecondary).Role(ui.RoleHeading)
+			ui.Text(ctx, c.text("扩展偏好设置", "Extension Preferences")).FontSize(theme.RowFont).FontWeight(600).TextColor(tokens.Text)
 		})
 		owner, command, ok := c.extensionPreferenceOwner()
 		if !ok {
-			ui.Text(ctx, c.text("扩展未安装。", "The extension is not installed.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceXL, 16).Children(func() {
+				ui.Text(ctx, c.text("扩展未安装。", "The extension is not installed.")).
+					FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			})
 			return
 		}
 		schemas := append([]extension.Preference(nil), owner.Manifest.Preferences...)
@@ -430,25 +542,27 @@ func (c *controller) extensionPreferencesCard(ctx *ui.Context, tokens theme.Toke
 			schemas = append(schemas, command.Preferences...)
 		}
 		if len(schemas) == 0 {
-			ui.Text(ctx, c.text("此命令没有偏好设置。", "This command has no preferences.")).
-				FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			ui.Row(ctx).FillWidth().Padding(theme.SpaceXL, 16).Children(func() {
+				ui.Text(ctx, c.text("此命令没有可配置的偏好设置。", "This command has no preferences.")).
+					FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
+			})
 			return
 		}
 		c.ensurePreferenceDrafts(owner, schemas)
 		for _, schema := range schemas {
 			c.extensionPreferenceRow(ctx, tokens, schema)
 		}
-		ui.Row(ctx).Gap(8).Children(func() {
-			if ui.Button(ctx, c.text("保存", "Save")).Clicked() {
-				c.saveExtensionPreferences(owner, schemas)
+		ui.Row(ctx).FillWidth().Padding(theme.SpaceMD, 16).Gap(theme.SpaceMD).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			if c.extensionPrefsStatus != "" {
+				ui.Text(ctx, c.extensionPrefsStatus).FontSize(theme.CaptionFont).TextColor(tokens.Success).Grow(1)
 			}
 			if ui.Button(ctx, c.text("取消", "Cancel")).Clicked() {
 				c.extensionPrefsOpen = false
 			}
+			if ui.PrimaryButton(ctx, c.text("保存偏好", "Save Preferences")).Clicked() {
+				c.saveExtensionPreferences(owner, schemas)
+			}
 		})
-		if c.extensionPrefsStatus != "" {
-			ui.Text(ctx, c.extensionPrefsStatus).FontSize(theme.TrailingFont).TextColor(tokens.TextSecondary)
-		}
 	})
 }
 
@@ -494,66 +608,62 @@ func (c *controller) ensurePreferenceDrafts(owner *extensions.Installed, schemas
 }
 
 func (c *controller) extensionPreferenceRow(ctx *ui.Context, tokens theme.Tokens, schema extension.Preference) {
-	components.FormRow(ctx, tokens, schema.DisplayTitle(), func() {
-		ui.Column(ctx).Grow(1).Gap(2).Children(func() {
-			switch schema.Kind {
-			case extension.PreferenceCheckbox:
-				checked := c.extensionPrefsBool[schema.Name]
-				ui.Switch(ctx, &checked)
-				c.extensionPrefsBool[schema.Name] = checked
-			case extension.PreferenceDropdown:
-				titles := make([]string, 0, len(schema.Options))
-				values := make(map[string]string, len(schema.Options))
-				current := ""
-				for _, option := range schema.Options {
-					titles = append(titles, option.Title)
-					values[option.Title] = option.Value
-					if option.Value == c.extensionPrefsText[schema.Name] {
-						current = option.Title
-					}
+	components.SettingsRow(ctx, tokens, components.SettingsRowOptions{
+		Title:    schema.DisplayTitle(),
+		Subtitle: schema.Description,
+	}, func() {
+		switch schema.Kind {
+		case extension.PreferenceCheckbox:
+			checked := c.extensionPrefsBool[schema.Name]
+			ui.Switch(ctx, &checked)
+			c.extensionPrefsBool[schema.Name] = checked
+		case extension.PreferenceDropdown:
+			titles := make([]string, 0, len(schema.Options))
+			values := make(map[string]string, len(schema.Options))
+			current := ""
+			for _, option := range schema.Options {
+				titles = append(titles, option.Title)
+				values[option.Title] = option.Value
+				if option.Value == c.extensionPrefsText[schema.Name] {
+					current = option.Title
 				}
-				if current == "" && len(titles) > 0 {
-					current = titles[0]
-				}
-				ui.Select(ctx, &current, titles)
-				if value, ok := values[current]; ok {
-					c.extensionPrefsText[schema.Name] = value
-				}
-			case extension.PreferenceFile, extension.PreferenceDirectory:
-				ui.Row(ctx).Gap(8).Children(func() {
-					value := c.extensionPrefsText[schema.Name]
-					input := ui.TextInput(ctx, &value).Grow(1)
-					if input.Changed() {
-						c.extensionPrefsText[schema.Name] = value
-					}
-					if ui.Button(ctx, c.text("选择…", "Choose…")).Clicked() {
-						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-							Parent: c.settings, Title: schema.DisplayTitle(),
-							Directory: schema.Kind == extension.PreferenceDirectory,
-							Multiple:  false,
-						})
-						if err == nil && len(paths) > 0 {
-							c.extensionPrefsText[schema.Name] = paths[0]
-						}
-					}
+			}
+			if current == "" && len(titles) > 0 {
+				current = titles[0]
+			}
+			ui.Select(ctx, &current, titles).Width(200)
+			if value, ok := values[current]; ok {
+				c.extensionPrefsText[schema.Name] = value
+			}
+		case extension.PreferenceFile, extension.PreferenceDirectory:
+			value := c.extensionPrefsText[schema.Name]
+			input := ui.TextInput(ctx, &value).Width(180)
+			if input.Changed() {
+				c.extensionPrefsText[schema.Name] = value
+			}
+			if ui.Button(ctx, c.text("选择…", "Choose…")).Clicked() {
+				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+					Parent: c.settings, Title: schema.DisplayTitle(),
+					Directory: schema.Kind == extension.PreferenceDirectory,
+					Multiple:  false,
 				})
-			default:
-				value := c.extensionPrefsText[schema.Name]
-				input := ui.TextInput(ctx, &value).Grow(1)
-				if input.Changed() {
-					c.extensionPrefsText[schema.Name] = value
-				}
-				if schema.Kind == extension.PreferencePassword {
-					input.Password()
-				}
-				if schema.Placeholder != "" {
-					input.Placeholder(schema.Placeholder)
+				if err == nil && len(paths) > 0 {
+					c.extensionPrefsText[schema.Name] = paths[0]
 				}
 			}
-			if schema.Description != "" {
-				ui.Text(ctx, schema.Description).FontSize(theme.TrailingFont).TextColor(tokens.TextTertiary)
+		default:
+			value := c.extensionPrefsText[schema.Name]
+			input := ui.TextInput(ctx, &value).Width(240)
+			if input.Changed() {
+				c.extensionPrefsText[schema.Name] = value
 			}
-		})
+			if schema.Kind == extension.PreferencePassword {
+				input.Password()
+			}
+			if schema.Placeholder != "" {
+				input.Placeholder(schema.Placeholder)
+			}
+		}
 	})
 }
 
