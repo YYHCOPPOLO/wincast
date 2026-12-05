@@ -2103,7 +2103,7 @@ func (v *View) extensionFeedback(c *ui.Context, tokens theme.Tokens) {
 		case "Toast":
 			style := strings.ToLower(child.TextProp("style"))
 			ui.Overlay(c, func() {
-				ui.Row(c).Absolute().Bottom(theme.BottomBarHeight+theme.SpaceMD).Left(theme.SpaceXL).Right(theme.SpaceXL).Justify(ui.Center).Children(func() {
+				ui.Row(c).Absolute().Bottom(theme.BottomBarHeight + theme.SpaceMD).Left(theme.SpaceXL).Right(theme.SpaceXL).Justify(ui.Center).Children(func() {
 					pill := ui.Row(c).
 						MaxWidth(theme.HUDMaxWidth).
 						Padding(theme.SpaceLG, 14).

@@ -652,7 +652,7 @@ func PaletteFooter(c *ui.Context, tokens theme.Tokens, opts PaletteFooterOptions
 				Padding(0, theme.SpaceXS).
 				Gap(theme.SpaceXS).
 				AlignItems(ui.Center).
-				Radius(theme.MenuButton / 2).
+				Radius(theme.MenuButton/2).
 				Background(tokens.GlassPillFill).
 				Border(1, tokens.GlassPillBorder).
 				Children(func() {

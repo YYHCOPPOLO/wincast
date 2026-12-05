@@ -151,7 +151,7 @@ func (v *View) Render(c *ui.Context) {
 					Padding(0, theme.SpaceXS).
 					Gap(theme.SpaceXXS).
 					AlignItems(ui.Center).
-					Radius(theme.MenuButton / 2).
+					Radius(theme.MenuButton/2).
 					Background(tokens.GlassPillFill).
 					Border(1, tokens.GlassPillBorder).
 					Children(func() {

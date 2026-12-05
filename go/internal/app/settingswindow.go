@@ -104,7 +104,7 @@ func (c *controller) settingsView(ctx *ui.Context) {
 								Padding(theme.SpaceXS, theme.SpaceLG).
 								Gap(theme.SpaceSM).
 								AlignItems(ui.Center).
-								Radius(theme.BarButtonHeight / 2).
+								Radius(theme.BarButtonHeight/2).
 								Background(tokens.ControlSurface).
 								Border(1, tokens.CardStroke).
 								Role(ui.RoleStatus).

@@ -87,7 +87,7 @@ func Render(c *ui.Context, tokens theme.Tokens, model *Model, chinese bool, call
 						ui.Column(c).Grow(1).Gap(2).Children(func() {
 							ui.Row(c).Gap(theme.SpaceSM).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, title(model.Kind, model.ID == "", chinese)).
-									FontSize(theme.PanelTitleFont+1).FontWeight(600).TextColor(tokens.Text).Role(ui.RoleHeading)
+									FontSize(theme.PanelTitleFont + 1).FontWeight(600).TextColor(tokens.Text).Role(ui.RoleHeading)
 								if model.Dirty {
 									ui.Row(c).Padding(1, theme.SpaceSM).Gap(theme.SpaceXS).AlignItems(ui.Center).
 										Radius(theme.BarButtonHeight / 2).Background(tokens.AmberSoft).Children(func() {
